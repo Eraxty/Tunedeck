@@ -8,7 +8,8 @@ var Lyrics = (function () {
     txt.split('\n').forEach(function (line) {
       var re = /\[(\d+):(\d+(?:\.\d+)?)\]/g, m, times = [];
       while ((m = re.exec(line))) times.push(parseInt(m[1], 10) * 60000 + Math.round(parseFloat(m[2]) * 1000));
-      var text = line.replace(/\[[^\]]*\]/g, '').trim();
+      // Word-timed ("enhanced") LRC puts <mm:ss.xx> before each word: only the words are shown.
+      var text = line.replace(/\[[^\]]*\]/g, '').replace(/<\d+:\d+(?:\.\d+)?>/g, '').replace(/\s+/g, ' ').trim();
       times.forEach(function (t) { out.push({ t: t, text: text }); });
     });
     out.sort(function (a, b) { return a.t - b.t; });

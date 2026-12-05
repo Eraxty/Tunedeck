@@ -284,6 +284,19 @@ const FREE_PROFILE = { 'g:profiles': [{ id: 'u1', name: 'Tester', color: '#1ed76
     await ctx.close();
   });
 
+  await test('lyrics with word timings show as plain lines, without <mm:ss> tags', async () => {
+    const seed = Object.assign({}, FREE_PROFILE, { 'p:u1:resume': { engine: 'audius', track: audius('a9', 'Lyric Song'), pos: 0, at: Date.now(), list: [audius('a9', 'Lyric Song')], idx: 0 } });
+    const { ctx, page } = await newPage(browser, { seed });
+    await until(() => page.evaluate(() => !!Playback.state.track), 'restored');
+    await page.evaluate(() => UI.openPlayer('lyrics'));
+    await until(() => page.evaluate(() => document.querySelectorAll('.pl-lines .ln:not(.sk)').length === 4), 'lyrics lines');
+    const last = await page.evaluate(() => [...document.querySelectorAll('.pl-lines .ln')].pop().textContent);
+    eq(last, 'Word by word', 'last line');
+    await page.evaluate(() => Playback.seek(30900));
+    await until(() => page.evaluate(() => (document.querySelector('.pl-lines .ln.on') || {}).textContent === 'Word by word'), 'word-timed line on');
+    await ctx.close();
+  });
+
   await browser.close();
   bridge.kill();
   console.log(failed ? failed + ' of ' + count + ' FAILED' : 'all ' + count + ' passed');
