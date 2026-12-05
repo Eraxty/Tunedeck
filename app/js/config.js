@@ -2,10 +2,9 @@
 // and no Object.values/entries or padStart. No CSS grid.
 var CFG = {
   appName: 'tunedeck',
-  version: '0.5.1',
+  version: '0.6.0',
   audius: 'https://api.audius.co/v1',
   lrclib: 'https://lrclib.net/api',
-  helper: 'http://127.0.0.1:8899',
   spotifyApi: 'https://api.spotify.com/v1',
   spotifyAuth: 'https://accounts.spotify.com',
   // Playback (Web Playback SDK) + reading and saving the user's library. Nothing that edits playlists.

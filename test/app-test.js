@@ -1,0 +1,240 @@
+// Drives the TV app in Chromium against the real service through test/bridge.js: phone import, Spotify sign-in
+// (Spotify's servers mocked), the session closing when the app lets go, the one-time removal of the old root
+// helper, and card artwork on an engine without IntersectionObserverEntry.isIntersecting (webOS 4).
+//   npm i --no-save playwright-core     (somewhere on NODE_PATH, or set PLAYWRIGHT to its path)
+//   CHROME=/path/to/chrome node test/app-test.js
+// Uses ports 8899, 8900 and 9999 on this machine.
+'use strict';
+const { spawn } = require('child_process');
+const http = require('http'), https = require('https'), net = require('net'), path = require('path'), fs = require('fs');
+const { chromium } = require(process.env.PLAYWRIGHT || 'playwright-core');
+
+const ROOT = path.join(__dirname, '..');
+const BASE = 'http://127.0.0.1:9999';
+const KEY = '0123456789abcdef0123456789abcdef';
+
+// 90 s of silence as a WAV: stands in for Audius streams so the player really plays.
+const WAV = (() => {
+  const rate = 8000, n = rate * 90, b = Buffer.alloc(44 + n, 128);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate, 28); b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34); b.write('data', 36); b.writeUInt32LE(n, 40);
+  return b;
+})();
+const LRC = '[00:10.00]Hello there my friend\n[00:14.00]\n[00:20.00]Second line here\n[00:30.00]<00:30.00>Word <00:30.80>by <00:31.60>word';
+function audius(id, name) {
+  return { uri: 'audius:' + id, id, name, artist_names: ['Tester'], album_name: '', album_cover_url: '', cover_big: '', cover_small: '', duration: 90000, src: { source: 'audius', id } };
+}
+
+// A PalmServiceBridge for the browser that goes through the bridge's /luna.
+const PALM_SHIM = `
+  window.PalmServiceBridge = function () { this.es = null; };
+  PalmServiceBridge.prototype.call = function (uri, params) {
+    var self = this, once = !JSON.parse(params || '{}').subscribe;
+    this.es = new EventSource('/luna?uri=' + encodeURIComponent(uri) + '&payload=' + encodeURIComponent(params));
+    this.es.onmessage = function (e) { if (once) self.es.close(); if (self.onservicecallback) self.onservicecallback(e.data); };
+  };
+  PalmServiceBridge.prototype.cancel = function () { if (this.es) this.es.close(); };`;
+
+// webOS 4's Chromium 53: IntersectionObserver entries have intersectionRatio but no isIntersecting.
+const CHROMIUM53_IO = `
+  (function () {
+    var IO = window.IntersectionObserver;
+    window.IntersectionObserver = function (cb, opts) {
+      return new IO(function (es, o) { cb(es.map(function (e) { return { target: e.target, intersectionRatio: e.intersectionRatio, boundingClientRect: e.boundingClientRect }; }), o); }, opts);
+    };
+  })();`;
+
+let failed = 0, count = 0;
+async function test(name, fn) {
+  count++;
+  try { await fn(); console.log('ok   ' + name); }
+  catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + String(e.stack || e).split('\n').slice(0, 4).join('\n     ')); }
+}
+function ok(c, m) { if (!c) throw new Error('assertion failed: ' + m); }
+function eq(a, b, m) { if (a !== b) throw new Error(m + ': expected ' + JSON.stringify(b) + ', got ' + JSON.stringify(a)); }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, what, ms = 8000) {
+  const end = Date.now() + ms;
+  for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out waiting for ' + what); await sleep(100); }
+}
+
+function req(method, p, body, tls) {
+  return new Promise((resolve, reject) => {
+    const r = (tls ? https : http).request({ host: '127.0.0.1', port: tls ? 8900 : 8899, path: p, method, agent: false, rejectUnauthorized: false }, (res) => {
+      let b = ''; res.on('data', (d) => (b += d)); res.on('end', () => { let j = null; try { j = JSON.parse(b); } catch (e) {} resolve({ status: res.statusCode, headers: res.headers, body: b, json: j }); });
+    });
+    r.on('error', reject); if (body != null) r.write(body); r.end();
+  });
+}
+function portOpen(port) {
+  return new Promise((resolve) => { const c = net.connect(port, '127.0.0.1'); c.on('connect', () => { c.destroy(); resolve(true); }); c.on('error', () => resolve(false)); });
+}
+const hbCalls = () => new Promise((resolve) => http.get(BASE + '/hbchannel', (res) => { let b = ''; res.on('data', (d) => (b += d)); res.on('end', () => resolve(JSON.parse(b))); }));
+
+async function newPage(browser, opts = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+  await ctx.addInitScript(PALM_SHIM);
+  if (opts.chromium53) await ctx.addInitScript(CHROMIUM53_IO);
+  const tokenCalls = [];
+  // Nothing leaves this machine: Spotify's token and profile endpoints are mocked, the rest is refused.
+  await ctx.route((u) => !/^http:\/\/127\.0\.0\.1:9999\//.test(u.href), (route) => {
+    const u = route.request().url();
+    if (u === 'https://accounts.spotify.com/api/token') {
+      tokenCalls.push(new URLSearchParams(route.request().postData()));
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ access_token: 'AT', refresh_token: 'RT', expires_in: 3600 }) });
+    }
+    if (/^https:\/\/api\.audius\.co\/v1\/tracks\/[^/]+\/stream/.test(u)) {
+      // Byte ranges, like the real server, or the browser can't seek in the stream.
+      const m = /bytes=(\d+)-(\d*)/.exec(route.request().headers().range || '');
+      if (!m) return route.fulfill({ status: 200, contentType: 'audio/wav', headers: { 'Accept-Ranges': 'bytes' }, body: WAV });
+      const a = +m[1], z = m[2] ? Math.min(+m[2], WAV.length - 1) : WAV.length - 1;
+      return route.fulfill({ status: 206, contentType: 'audio/wav', headers: { 'Accept-Ranges': 'bytes', 'Content-Range': 'bytes ' + a + '-' + z + '/' + WAV.length }, body: WAV.slice(a, z + 1) });
+    }
+    if (u.indexOf('https://lrclib.net/api/get') === 0) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ syncedLyrics: LRC, plainLyrics: 'x' }) });
+    if (u.indexOf('https://api.spotify.com/v1/me') === 0 && !/\/me\//.test(u)) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'tester', display_name: 'Test Person', images: [], product: 'premium' }) });
+    }
+    return route.abort();
+  });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => console.log('     page error:', e.message));
+  // Profiles (or none) go in before the app starts.
+  await page.goto(BASE + '/app/assets/note.svg');
+  await page.evaluate((seed) => { localStorage.clear(); Object.keys(seed).forEach((k) => localStorage.setItem(k, JSON.stringify(seed[k]))); }, opts.seed || {});
+  await page.goto(BASE + '/app/index.html');
+  return { ctx, page, tokenCalls };
+}
+const FREE_PROFILE = { 'g:profiles': [{ id: 'u1', name: 'Tester', color: '#1ed760', created: 1 }], 'g:lastProfile': 'u1' };
+
+(async () => {
+  const bridge = spawn(process.execPath, [path.join(__dirname, 'bridge.js')], { env: Object.assign({}, process.env, { NODE_PATH: path.join(__dirname, 'stub') }), stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((resolve) => bridge.stdout.once('data', resolve));
+  const browser = await chromium.launch({ executablePath: process.env.CHROME });
+
+  await test('a fresh install never calls the Homebrew Channel', async () => {
+    const before = (await hbCalls()).length;
+    const { ctx, page } = await newPage(browser);
+    await page.waitForSelector('.welcome');
+    await sleep(500);
+    eq((await hbCalls()).length, before, 'no exec calls');
+    await ctx.close();
+  });
+
+  await test('an upgraded TV removes the 0.5 root helper once', async () => {
+    const before = (await hbCalls()).length;
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+    await until(async () => (await hbCalls()).length > before, 'exec call');
+    const cmd = (await hbCalls())[before];
+    ok(cmd.indexOf('rm -f /var/lib/webosbrew/init.d/tunedeck') >= 0, 'removes the boot link');
+    ok(cmd.indexOf('rm -rf /var/lib/webosbrew/tunedeck') >= 0, 'removes the state folder');
+    ok(cmd.indexOf('pkill -f "/com.ice.tunedeck/helpe[r]/"') >= 0, 'stops the old processes without matching itself');
+    await page.reload(); await sleep(800);
+    eq((await hbCalls()).length, before + 1, 'only once');
+    await ctx.close();
+  });
+
+  let shared;
+  await test('Settings opens the phone connection and shows its code', async () => {
+    ok(!(await portOpen(8899)), 'nothing listening before');
+    shared = await newPage(browser, { seed: FREE_PROFILE });
+    await shared.page.waitForFunction(() => window.UI && UI.current && UI.current() === 'home');
+    await shared.page.evaluate(() => UI.go('settings'));
+    const url = await until(() => shared.page.evaluate(() => { const e = document.querySelector('.qr-url'); return e && e.textContent; }), 'phone url');
+    ok(/^http:\/\/[\d.]+:8899\/[a-z2-9]{8}\/$/.test(url), 'phone url ' + url);
+    shared.code = url.match(/8899\/(\w+)\//)[1];
+    ok(await shared.page.evaluate(() => !!document.querySelector('.qr-slot svg, .qr-slot canvas, .qr-slot table, .qr-slot img, .qr-slot div')), 'QR drawn');
+    ok(await portOpen(8899) && await portOpen(8900), 'ports open');
+    ok(!/isn.t running|Reinstall/.test(await shared.page.evaluate(() => document.body.innerText)), 'old helper message gone');
+  });
+
+  await test('an upload from the phone is imported into the library', async () => {
+    const lib = { playlists: [{ name: 'Road Trip', items: [{ track: { trackName: 'One', artistName: 'A', albumName: 'X' } }, { track: { trackName: 'Two', artistName: 'B', albumName: 'Y' } }] }] };
+    const r = await req('POST', '/' + shared.code + '/api/upload?name=Playlist1.json', JSON.stringify(lib));
+    eq(r.status, 200, 'upload ' + r.body);
+    await until(() => shared.page.evaluate(() => /Imported 1 playlists \(2 songs\)/.test(document.getElementById('toast').textContent)), 'import toast');
+    const names = await shared.page.evaluate(() => Library.playlists().map((p) => p.name));
+    ok(names.indexOf('Road Trip') >= 0, 'playlist saved: ' + names);
+    ok(fs.readFileSync('/tmp/tunedeck-app.log', 'utf8').indexOf('helper session') >= 0, 'log reached the service while open');
+  });
+
+  await test('the phone page: oversize files refused on the phone, a real upload goes through to the TV', async () => {
+    const phone = await browser.newPage({ viewport: { width: 400, height: 800 } });
+    await phone.goto('http://127.0.0.1:8899/' + shared.code + '/');
+    await phone.waitForSelector('#file', { state: 'attached' });
+    await phone.setInputFiles('#file', { name: 'huge.zip', mimeType: 'application/zip', buffer: Buffer.alloc(33 * 1024 * 1024) });
+    await until(() => phone.evaluate(() => /over 32 MB/.test(document.getElementById('status').textContent)), 'size message');
+    const lib = { playlists: [{ name: 'From The Phone', items: [{ track: { trackName: 'Three', artistName: 'C', albumName: 'Z' } }] }] };
+    await phone.setInputFiles('#file', { name: 'Playlist2.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(lib)) });
+    await until(() => phone.evaluate(() => /Sent 1 library file/.test(document.getElementById('status').textContent)), 'sent message');
+    await until(() => shared.page.evaluate(() => Library.playlists().some((p) => p.name === 'From The Phone')), 'playlist on the TV');
+    await phone.close();
+  });
+
+  await test('Spotify sign-in: key from the phone, redirect, callback, token exchange', async () => {
+    const { page, tokenCalls } = shared;
+    await page.evaluate(() => { window.__signin = null; Account.signIn((err) => { window.__signin = err ? err.message : 'ok'; }); });
+    const dlgUrl = await until(() => page.evaluate(() => { const m = /http:\/\/[\d.]+:8899\/\w+\//.exec(document.body.innerText); return m && m[0]; }), 'sign-in dialog');
+    ok(dlgUrl.indexOf('/' + shared.code + '/') > 0, 'sign-in shares the open session');
+    let st = await req('GET', '/' + shared.code + '/api/login/status');
+    eq(st.json.pending, true, 'login waiting'); eq(st.json.clientId, null, 'no key yet');
+    eq((await req('POST', '/' + shared.code + '/api/clientid', JSON.stringify({ clientId: KEY.toUpperCase() }))).status, 200, 'key sent');
+    await until(async () => (await req('GET', '/' + shared.code + '/api/login/status')).json.clientId === KEY, 'TV switched to the key');
+    const go = await req('GET', '/' + shared.code + '/login');
+    eq(go.status, 302, 'redirect');
+    const auth = new URL(go.headers.location);
+    eq(auth.origin + auth.pathname, 'https://accounts.spotify.com/authorize', 'to Spotify');
+    eq(auth.searchParams.get('client_id'), KEY, 'with the phone key');
+    ok(/^https:\/\/[\d.]+:8900\/callback$/.test(auth.searchParams.get('redirect_uri')), 'redirect uri');
+    eq((await req('GET', '/callback?state=' + encodeURIComponent(auth.searchParams.get('state')) + '&code=CODE1', null, true)).status, 200, 'callback');
+    await until(() => page.evaluate(() => window.__signin), 'sign-in result');
+    eq(await page.evaluate(() => window.__signin), 'ok', 'signed in');
+    eq(tokenCalls.length, 1, 'one token request');
+    eq(tokenCalls[0].get('code'), 'CODE1', 'code'); eq(tokenCalls[0].get('client_id'), KEY, 'client id');
+    eq(tokenCalls[0].get('redirect_uri'), auth.searchParams.get('redirect_uri'), 'same redirect uri');
+    ok((tokenCalls[0].get('code_verifier') || '').length >= 43, 'PKCE verifier');
+    eq(await page.evaluate(() => (Store.get('spotify', {}) || {}).refresh_token), 'RT', 'refresh token stored');
+    ok(await portOpen(8899), 'import card still holds the session');
+  });
+
+  await test('closing the app closes the phone connection', async () => {
+    await shared.ctx.close();
+    await until(async () => !(await portOpen(8899)) && !(await portOpen(8900)), 'ports closed');
+  });
+
+  await test('cancelling sign-in, with nothing else holding it, closes the connection', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+    await page.waitForFunction(() => window.UI && UI.current && UI.current() === 'home');
+    await page.evaluate(() => Account.signIn(() => {}));
+    await until(() => portOpen(8899), 'session open');
+    await page.keyboard.press('Escape').catch(() => {});
+    await page.evaluate(() => { const b = [].slice.call(document.querySelectorAll('button')).filter((x) => x.textContent.trim() === 'Cancel')[0]; if (b) b.click(); });
+    await until(async () => !(await portOpen(8899)), 'ports closed after cancel');
+    await ctx.close();
+  });
+
+  await test('card artwork loads on an engine without isIntersecting (webOS 4)', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE, chromium53: true });
+    await page.waitForFunction(() => window.UI && UI.current && UI.current() === 'home');
+    const probe = await page.evaluate(() => new Promise((resolve) => {
+      const o = new IntersectionObserver((es) => { o.disconnect(); resolve({ has: 'isIntersecting' in es[0], ratio: es[0].intersectionRatio }); });
+      o.observe(document.body);
+    }));
+    ok(!probe.has && probe.ratio > 0, 'entries look like Chromium 53 ' + JSON.stringify(probe));
+    const bg = await page.evaluate(async () => {
+      const box = document.createElement('div');
+      box.style.cssText = 'position:fixed;left:0;top:0;z-index:99';
+      box.innerHTML = '<div class="art" style="width:100px;height:100px" data-bg="' + location.origin + '/app/assets/icon160.png"></div>';
+      document.body.appendChild(box);
+      UI.lazy(box);
+      for (let i = 0; i < 40 && box.firstChild.hasAttribute('data-bg'); i++) await new Promise((r) => setTimeout(r, 50));
+      return box.firstChild.style.backgroundImage;
+    });
+    ok(/icon160\.png/.test(bg), 'background set: ' + JSON.stringify(bg));
+    await ctx.close();
+  });
+
+  await browser.close();
+  bridge.kill();
+  console.log(failed ? failed + ' of ' + count + ' FAILED' : 'all ' + count + ' passed');
+  process.exit(failed ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

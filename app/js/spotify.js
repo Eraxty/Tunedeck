@@ -1,20 +1,15 @@
 // Spotify account link, done entirely on the TV: Authorization Code + PKCE with no client secret.
-// The TV helper relays the redirect: the phone opens http://<tv>:8899/login (from a QR code), logs in, and
-// Spotify redirects to https://<tv>:8900/callback; the app polls the helper for the code and exchanges it.
+// TuneDeck's service relays the redirect: the phone opens http://<tv>:8899/<code>/login (from a QR code), logs
+// in, and Spotify redirects to https://<tv>:8900/callback; the service hands the code to the app as an event.
 // Not named "Spotify": the Web Playback SDK claims window.Spotify when it loads.
 var SpotifyApi = (function () {
-  var access = null, exp = 0, pendingRefresh = null, poll = null;
+  var access = null, exp = 0, pendingRefresh = null, loginId = 0;
 
   function auth() { return Store.get('spotify', null); }
   function fail(msg, code) { var e = new Error(msg); e.code = code; return e; }
   function b64url(bytes) { var s = ''; for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
   function randomBytes(n) { var a = new Uint8Array(n); crypto.getRandomValues(a); return a; }
   function form(o) { return Object.keys(o).map(function (k) { return k + '=' + encodeURIComponent(o[k]); }).join('&'); }
-
-  function helper(path, opts) {
-    return fetch(CFG.helper + path, opts).then(function (r) { if (!r.ok) throw new Error('helper ' + r.status); return r.json(); },
-      function () { throw fail('TuneDeck’s helper isn’t running on this TV. Spotify sign-in needs the Homebrew Channel with root access.', 'helper'); });
-  }
 
   function tokenRequest(body) {
     return fetch(CFG.spotifyAuth + '/api/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form(body) })
@@ -29,36 +24,43 @@ var SpotifyApi = (function () {
   // The phone page can send a different key mid-login; the login then restarts with that key.
   function startLogin(onDone) {
     stopLogin();
-    return Helper.ensure().then(function (info) {
-      var verifier, cid;
-      function register() {
-        cid = Store.get('clientId', null);
-        verifier = b64url(randomBytes(48));
-        var state = b64url(randomBytes(16)), challenge = b64url(sha256(new TextEncoder().encode(verifier)));
-        // Without a key yet, the phone shows the key setup first; the login URL is made once the key arrives.
-        var url = cid ? CFG.spotifyAuth + '/authorize?' + form({ client_id: cid, response_type: 'code', redirect_uri: info.callback,
-          scope: CFG.spotifyScopes, state: state, code_challenge_method: 'S256', code_challenge: challenge }) : null;
-        return helper('/api/login', { method: 'POST', body: JSON.stringify({ url: url, state: state, clientId: cid }) });
+    var me = ++loginId, verifier, cid, info;
+    function live() { return me === loginId; }
+    function finish(err) { if (!live()) return; stopLogin(); onDone(err); }
+    function register() {
+      cid = Store.get('clientId', null);
+      verifier = b64url(randomBytes(48));
+      var state = b64url(randomBytes(16)), challenge = b64url(sha256(new TextEncoder().encode(verifier)));
+      // Without a key yet, the phone shows the key setup first; the login URL is made once the key arrives.
+      var url = cid ? CFG.spotifyAuth + '/authorize?' + form({ client_id: cid, response_type: 'code', redirect_uri: info.callback,
+        scope: CFG.spotifyScopes, state: state, code_challenge_method: 'S256', code_challenge: challenge }) : null;
+      return Helper.call('login', { url: url, state: state, clientId: cid });
+    }
+    function onEvent(ev) {
+      if (!live()) return;
+      if (ev.event === 'closed') return finish(fail(ev.reason || 'The phone connection closed. Start again.', 'helper'));
+      if (ev.event === 'clientId') {
+        Store.set('clientId', ev.clientId); Log.add('own key received');
+        return register().catch(function (e) { finish(e); });
       }
-      return register().then(function () {
-        poll = setInterval(function () {
-          helper('/api/login/result').then(function (r) {
-            if (r.clientId) { Store.set('clientId', r.clientId); Log.add('own key received'); register(); return; }
-            if (!r.code && !r.error) return;
-            stopLogin();
-            if (r.error) return onDone(fail(r.error === 'access_denied' ? 'Login was cancelled' : 'Spotify said: ' + r.error));
-            tokenRequest({ grant_type: 'authorization_code', code: r.code, redirect_uri: info.callback, client_id: cid, code_verifier: verifier })
-              .then(function (res) {
-                if (!res.ok) throw fail(res.j.error_description || res.j.error || 'Login failed');
-                save(res.j, { clientId: cid }); onDone(null);
-              }).catch(onDone);
-          }, function () {});
-        }, 2000);
-        return { phoneUrl: info.phoneUrl, callback: info.callback };
-      });
-    });
+      if (ev.event !== 'login') return;
+      if (ev.error) return finish(fail(ev.error === 'access_denied' ? 'Login was cancelled' : 'Spotify said: ' + ev.error));
+      var c = cid, v = verifier;
+      stopLogin();
+      tokenRequest({ grant_type: 'authorization_code', code: ev.code, redirect_uri: info.callback, client_id: c, code_verifier: v })
+        .then(function (res) {
+          if (!res.ok) throw fail(res.j.error_description || res.j.error || 'Login failed');
+          save(res.j, { clientId: c }); onDone(null);
+        }).catch(onDone);
+    }
+    return Helper.open('signin', onEvent).then(function (i) {
+      info = i;
+      if (!live()) throw fail('cancelled');
+      return register();
+    }).then(function () { return { phoneUrl: info.phoneUrl, callback: info.callback }; },
+      function (e) { if (live()) stopLogin(); throw e; });
   }
-  function stopLogin() { if (poll) clearInterval(poll); poll = null; }
+  function stopLogin() { loginId++; Helper.close('signin'); }
 
   function save(j, old) {
     access = j.access_token; exp = Date.now() + ((j.expires_in || 3600) - 60) * 1000;

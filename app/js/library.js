@@ -199,24 +199,22 @@ var Library = (function () {
     });
   }
 
-  // Pulls exports the phone uploaded to the TV helper.
-  var importing = false;
-  function checkHelper(onResult) {
-    if (importing) return;
-    fetch(CFG.helper + '/api/imports').then(function (r) { return r.ok ? r.json() : []; }, function () { return []; }).then(function (items) {
-      if (!items.length) return;
-      importing = true;
-      var chain = Promise.resolve(), total = [];
-      items.forEach(function (it) {
-        chain = chain.then(function () {
-          return importFiles(it.files, function (m) { onResult({ progress: m }); }).then(function (pls) {
-            total = total.concat(pls);
-            return fetch(CFG.helper + '/api/imports/done?id=' + it.id, { method: 'POST' });
-          });
-        });
+  // Imports an export the phone uploaded to TuneDeck's service. It is read in pieces (one luna message each),
+  // then the service is told to drop it, whether or not the import worked.
+  function importUpload(id, progress) {
+    var parts = [];
+    function piece(offset) {
+      return Helper.call('importData', { id: id, offset: offset }).then(function (r) {
+        parts.push(r.data);
+        return r.next == null ? null : piece(r.next);
       });
-      chain.then(function () { importing = false; onResult({ playlists: total }); }, function (e) { importing = false; onResult({ error: e.message }); });
-    });
+    }
+    function done() { return Helper.call('importDone', { id: id }).catch(function () {}); }
+    return piece(0).then(function () {
+      var files; try { files = JSON.parse(parts.join('')); } catch (e) { throw new Error('The upload arrived damaged. Send it again.'); }
+      parts = null;
+      return importFiles(files, progress);
+    }).then(function (pls) { done(); return pls; }, function (e) { done(); throw e; });
   }
 
   // ---- Spotify live sync ----
@@ -264,7 +262,7 @@ var Library = (function () {
     recent: function () { return list('recent'); }, addRecent: addRecent,
     playlists: playlists, getPlaylist: getPlaylist, createPlaylist: createPlaylist, addToPlaylist: addToPlaylist, removePlaylist: removePlaylist,
     resolve: resolve, cached: cached, clearMatches: function () { matches = {}; Store.gset('match.v3', {}); },
-    importFiles: importFiles, checkHelper: checkHelper, syncSpotify: syncSpotify,
+    importFiles: importFiles, importUpload: importUpload, syncSpotify: syncSpotify,
     syncedAt: function () { return Store.get('syncedAt', 0); }, importedAt: function () { return Store.get('importedAt', 0); }
   };
 })();

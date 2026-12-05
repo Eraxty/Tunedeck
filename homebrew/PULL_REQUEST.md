@@ -7,11 +7,17 @@ viewer's own Spotify Premium account through Spotify's official Web Playback SDK
 their own Spotify developer key; nothing is bypassed), plus free music from Audius without an account.
 Synced lyrics, queue, profiles, and colour themes / extensions from the Spicetify community.
 
-Root is optional. With root, a small Node helper (phone sign-in page, OAuth redirect relay, imports) is set
-up on first launch through `org.webosbrew.hbchannel.service/exec`: it runs from the app folder, keeps state
-in `/var/lib/webosbrew/tunedeck`, and symlinks `helper/init.sh` into `/var/lib/webosbrew/init.d` (the
-script checks its target exists and starts the helper in the background). Nothing is written to system
-partitions.
+Root isn't needed now. After the review I deleted the old helper and moved the phone sign-in and imports to
+a JS service in the package, `com.ice.tunedeck.service`. It runs only while the sign-in dialog or the import
+card is open on the TV. When you close them it stops listening on 8899 and 8900 and exits.
+
+To open the phone page you need the random code from the QR. There's no CORS header anymore. Uploads are
+limited to 32 MB and kept in memory, and the callback certificate is made again every time. Nothing runs
+when the TV boots and nothing gets written outside the app.
+
+People updating from 0.5 had the root helper, so on the first launch the app asks the Homebrew Channel
+(`org.webosbrew.hbchannel.service/exec`) to remove it once: the init.d link, `/var/lib/webosbrew/tunedeck`
+and the processes. Fresh installs never do this.
 
 Source: https://github.com/Eraxty/Tunedeck (MIT)
 Tested on: LG 43UM7300PTA, webOS TV 4.10.2

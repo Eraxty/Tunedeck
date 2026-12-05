@@ -29,7 +29,7 @@ input[type=file]{display:none}
   <h2>Sign in with Spotify</h2>
   <div class="card" id="ready">
     <p><b>Your Spotify key is on the TV</b> (<code id="keyshort"></code>). Log in:</p>
-    <a class="btn" href="/login">Log in with Spotify</a>
+    <a class="btn" href="login">Log in with Spotify</a>
     <p class="note">When your phone warns the connection isn’t private, tap <b>Advanced</b>, then <b>Continue</b>: that’s your TV’s own certificate.</p>
     <button class="btn alt" id="showSetup">Use a different key</button>
   </div>
@@ -51,7 +51,7 @@ input[type=file]{display:none}
         <button class="btn" id="sendCid">Send to TV</button>
         <div class="status" id="cidStatus"></div></li>
       <li>Then log in. When your phone warns the connection isn’t private, tap <b>Advanced</b>, then <b>Continue</b>: that’s your TV’s own certificate.
-        <a class="btn" id="loginOwn" href="/login" aria-disabled="true">Log in with Spotify</a></li>
+        <a class="btn" id="loginOwn" href="login" aria-disabled="true">Log in with Spotify</a></li>
     </ol>
     <p class="note">Only the Client ID goes to the TV. Never paste the Client secret anywhere.</p>
   </div>
@@ -66,8 +66,8 @@ input[type=file]{display:none}
 
 <script>
 var $ = function (id) { return document.getElementById(id); };
-fetch('/api/info').then(function (r) { return r.json(); }).then(function (i) { $('cb').textContent = i.callback; });
-fetch('/api/login/status').then(function (r) { return r.json(); }).then(function (s) {
+fetch('api/info').then(function (r) { return r.json(); }).then(function (i) { $('cb').textContent = i.callback; });
+fetch('api/login/status').then(function (r) { return r.json(); }).then(function (s) {
   $('signin').classList.remove('hide');
   if (!s.pending) { $('ready').innerHTML = '<p class="err">Open “Sign in with Spotify” on the TV first, then scan the code again.</p>'; return; }
   if (s.clientId) { $('keyshort').textContent = s.clientId.slice(0, 6) + '…'; }
@@ -84,12 +84,12 @@ $('sendCid').onclick = async function () {
   var id = $('cid').value.trim(), st = $('cidStatus');
   st.className = 'status'; st.textContent = 'Sending…';
   try {
-    var r = await fetch('/api/clientid', { method: 'POST', body: JSON.stringify({ clientId: id }) }), j = await r.json();
+    var r = await fetch('api/clientid', { method: 'POST', body: JSON.stringify({ clientId: id }) }), j = await r.json();
     if (!r.ok) throw new Error(j.error);
     st.textContent = 'Sent. Waiting for the TV to switch to your key…';
     for (var n = 0; n < 15; n++) {
       await new Promise(function (res) { setTimeout(res, 1000); });
-      var s = await (await fetch('/api/login/status')).json();
+      var s = await (await fetch('api/login/status')).json();
       if (s.clientId === id.toLowerCase()) { st.textContent = '✓ The TV is using your key. Now log in below.'; $('loginOwn').scrollIntoView({ behavior: 'smooth' }); return; }
     }
     throw new Error('The TV didn’t pick it up. Keep the Sign in screen open on the TV and try again.');
@@ -98,9 +98,10 @@ $('sendCid').onclick = async function () {
 $('file').onchange = async function (e) {
   var files = Array.prototype.slice.call(e.target.files), total = 0, st = $('status');
   for (var f of files) {
+    if (f.size > 32 * 1024 * 1024) { st.className = 'status err'; st.textContent = f.name + ' is over 32 MB. Upload just the library files from it (YourLibrary.json and Playlist*.json, or the playlist CSVs).'; return; }
     st.className = 'status'; st.textContent = 'Uploading ' + f.name + '…';
     try {
-      var r = await fetch('/api/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f }), j = await r.json();
+      var r = await fetch('api/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f }), j = await r.json();
       if (!r.ok) throw new Error(j.error || r.status);
       total += j.files;
     } catch (err) { st.className = 'status err'; st.textContent = f.name + ': ' + err.message; return; }

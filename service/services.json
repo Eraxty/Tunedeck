@@ -1,0 +1,10 @@
+{
+  "id": "com.ice.tunedeck.service",
+  "description": "TuneDeck phone sign-in page, Spotify callback and imports",
+  "services": [
+    {
+      "name": "com.ice.tunedeck.service",
+      "description": "TuneDeck phone sign-in page, Spotify callback and imports"
+    }
+  ]
+}
