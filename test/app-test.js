@@ -233,6 +233,57 @@ const FREE_PROFILE = { 'g:profiles': [{ id: 'u1', name: 'Tester', color: '#1ed76
     await ctx.close();
   });
 
+  await test('the TV remembers what was playing: back paused at the same spot after a restart', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+    await page.waitForFunction(() => window.UI && UI.current && UI.current() === 'home');
+    await page.evaluate((list) => Playback.play(list, 1, { kind: 'mine', name: 'Mix' }), [audius('a1', 'One'), audius('a2', 'Two'), audius('a3', 'Three')]);
+    await until(() => page.evaluate(() => !Playback.state.paused && Playback.position() > 500), 'playing');
+    await page.evaluate(() => Playback.seek(31000));
+    await until(() => page.evaluate(() => Playback.position() > 31500), 'past the seek');
+    await page.evaluate(() => Playback.pause());
+    const left = await page.evaluate(() => Playback.position());
+    await page.reload();                                   // the TV app closing and opening again
+    await page.waitForFunction(() => window.UI && UI.current && UI.current() === 'home');
+    const st = await until(() => page.evaluate(() => Playback.state.track && { name: Playback.state.track.name, paused: Playback.state.paused, pos: Playback.position(), q: Playback.queue().map((t) => t.name), i: Playback.index(), bar: document.querySelector('.btitle').textContent }), 'restored');
+    eq(st.name, 'Two', 'same song'); eq(st.paused, true, 'paused, not blasting on start'); eq(st.bar, 'Two', 'shown in the player bar');
+    ok(Math.abs(st.pos - left) < 1500, 'same spot: ' + st.pos + ' vs ' + left);
+    eq(st.q.join(','), 'One,Two,Three', 'queue back'); eq(st.i, 1, 'at the same place in it');
+    await page.evaluate(() => Playback.toggle());
+    await until(() => page.evaluate(() => !Playback.state.paused && Playback.position() > 30000), 'carries on from the spot');
+    await page.evaluate(() => Playback.next());
+    await until(() => page.evaluate(() => Playback.state.track.name === 'Three' && Playback.position() < 5000), 'next song');
+    await ctx.close();
+  });
+
+  await test('skipping before pressing play goes to the next song from its start', async () => {
+    const seed = Object.assign({}, FREE_PROFILE, { 'p:u1:resume': { engine: 'audius', track: audius('a1', 'One'), pos: 40000, at: Date.now(), list: [audius('a1', 'One'), audius('a2', 'Two')], idx: 0 } });
+    const { ctx, page } = await newPage(browser, { seed });
+    await until(() => page.evaluate(() => Playback.state.track && Playback.state.track.name === 'One'), 'restored');
+    await page.evaluate(() => Playback.next());
+    await until(() => page.evaluate(() => Playback.state.track.name === 'Two' && !Playback.state.paused && Playback.position() < 5000), 'second song from 0');
+    await ctx.close();
+  });
+
+  await test('a Spotify profile gets its last song back too (without starting it)', async () => {
+    const t = { uri: 'spotify:track:abc', id: 'abc', name: 'Spotify Song', artist_names: ['Band'], album_name: 'LP', album_cover_url: '', cover_big: '', cover_small: '', duration: 200000, src: { source: 'spotify' } };
+    const seed = { 'g:profiles': [{ id: 'u1', name: 'Tester', color: '#1ed760', created: 1, spotify: true }], 'g:lastProfile': 'u1',
+      'p:u1:spotify': { refresh_token: 'RT', clientId: KEY, linkedAt: 1 }, 'p:u1:resume': { engine: 'spotify', track: t, pos: 65000, at: Date.now(), spCtx: 'spotify:album:xyz' } };
+    const { ctx, page } = await newPage(browser, { seed });
+    const st = await until(() => page.evaluate(() => Playback.state.track && { name: Playback.state.track.name, paused: Playback.state.paused, pos: Playback.position() }), 'restored');
+    eq(st.name, 'Spotify Song', 'song'); eq(st.paused, true, 'paused'); eq(st.pos, 65000, 'position');
+    await ctx.close();
+  });
+
+  await test('a profile without Spotify never gets a Spotify song restored (and the other way round)', async () => {
+    const t = { uri: 'spotify:track:abc', name: 'S', artist_names: ['B'], duration: 1000, src: { source: 'spotify' } };
+    const seed = Object.assign({}, FREE_PROFILE, { 'p:u1:resume': { engine: 'spotify', track: t, pos: 1, at: Date.now() } });
+    const { ctx, page } = await newPage(browser, { seed });
+    await page.waitForFunction(() => window.UI && UI.current && UI.current() === 'home');
+    await sleep(300);
+    eq(await page.evaluate(() => Playback.state.track), null, 'nothing restored');
+    await ctx.close();
+  });
+
   await browser.close();
   bridge.kill();
   console.log(failed ? failed + ' of ' + count + ' FAILED' : 'all ' + count + ' passed');
