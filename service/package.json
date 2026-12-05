@@ -1,0 +1,8 @@
+{
+  "name": "com.ice.tunedeck.service",
+  "version": "0.6.0",
+  "description": "TuneDeck phone sign-in page, Spotify callback and imports; runs only while the TV app asks for it",
+  "main": "service.js",
+  "private": true,
+  "license": "MIT"
+}

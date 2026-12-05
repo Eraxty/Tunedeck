@@ -1,10 +1,7 @@
 // Marketplace, Settings and the Spotify sign-in dialog.
 var Account = (function () {
   var h = UI.h, esc = UI.esc;
-  function helperInfo() {
-    return fetch(CFG.helper + '/api/info').then(function (r) { return r.json(); }, function () { throw new Error('The TuneDeck helper isn’t running on this TV. Reinstall TuneDeck.'); });
-  }
-  // Sign in to Spotify from the TV: a QR code opens the login on the phone; the TV helper relays the result.
+  // Sign in to Spotify from the TV: a QR code opens the login on the phone; TuneDeck's service relays the result.
   function signIn(done) {
     var d = null;
     SpotifyApi.startLogin(function (err) {
@@ -24,7 +21,34 @@ var Account = (function () {
         [{ label: 'Cancel', back: true, onClick: function () { SpotifyApi.stopLogin(); if (done) done(new Error('cancelled')); } }]);
     }, function (e) { UI.toast(e.message); if (done) done(e); });
   }
-  return { signIn: signIn, helperInfo: helperInfo };
+  // Imports from the phone: the import card in Settings holds the phone connection open, for 15 minutes after
+  // it was last shown or an upload last arrived. Uploads are imported wherever you are in the app.
+  var importTimer = null, importChain = Promise.resolve(), importBox = null;
+  function openImports(box) {
+    if (box) importBox = box;
+    clearTimeout(importTimer);
+    importTimer = setTimeout(function () { Helper.close('import'); paintImportClosed('The phone connection closed after 15 minutes. Open Settings again for a new code.'); }, 15 * 60 * 1000);
+    return Helper.open('import', onImportEvent);
+  }
+  function paintImportClosed(msg) {
+    var slot = importBox && document.body.contains(importBox) && importBox.querySelector('.qr-slot');
+    if (slot) slot.innerHTML = '<p class="dim">' + esc(msg) + '</p>';
+  }
+  function onImportEvent(ev) {
+    if (ev.event === 'closed') { clearTimeout(importTimer); return paintImportClosed(ev.reason || 'The phone connection closed. Open Settings again for a new code.'); }
+    if (ev.event !== 'import') return;
+    openImports();
+    importChain = importChain.then(function () {
+      if (!Profiles.started() || SpotifyApi.linked()) return Helper.call('importDone', { id: ev.id }).catch(function () {});
+      return Library.importUpload(ev.id, function (m) { UI.toast(m); }).then(function (pls) {
+        var songs = pls.reduce(function (a, p) { return a + p.songs.length; }, 0);
+        UI.toast(pls.length ? 'Imported ' + pls.length + ' playlists (' + songs + ' songs)' : 'Nothing to import in those files');
+        UI.buildLibrary();
+        if (UI.current() === 'library' || UI.current() === 'settings') UI.refresh();
+      }, function (e) { UI.toast('Import failed: ' + e.message); Log.add('import fail', e.message); });
+    });
+  }
+  return { signIn: signIn, openImports: openImports };
 })();
 
 (function () {
@@ -44,8 +68,9 @@ var Account = (function () {
   // memory. Each one is drawn once into a small canvas (no image encoding: that costs whole seconds of CPU here
   // and starves the music), only when its card comes near the screen, one at a time.
   var thumbQ = [], thumbBusy = false;
+  // No entry.isIntersecting on webOS 4 (Chromium 53): intersectionRatio there.
   var thumbIO = 'IntersectionObserver' in window ? new IntersectionObserver(function (es) {
-    es.forEach(function (e) { if (e.isIntersecting) { thumbIO.unobserve(e.target); thumbQ.push(e.target); pump(); } });
+    es.forEach(function (e) { if (typeof e.isIntersecting === 'boolean' ? e.isIntersecting : e.intersectionRatio > 0) { thumbIO.unobserve(e.target); thumbQ.push(e.target); pump(); } });
   }, { rootMargin: '300px' }) : null;
   function thumbs(scope) {
     [].forEach.call(scope.querySelectorAll('[data-thumb]'), function (el) { if (thumbIO) thumbIO.observe(el); else { thumbQ.push(el); pump(); } });
@@ -213,7 +238,7 @@ var Account = (function () {
       var box = h('div', 'qr-box', '<div class="qr-slot"><p class="dim">Starting…</p></div><div class="qr-text"><h3>Bring your playlists</h3>' +
         '<p class="dim">Scan with your phone and upload your Spotify “Download your data” zip or a Google Takeout (YouTube / YouTube Music) export.</p><p class="imp-status">Last import: ' + UI.ago(Library.importedAt()) + '</p></div>');
       s.appendChild(box);
-      Account.helperInfo().then(function (i) { $('.qr-slot', box).innerHTML = UI.qr(i.phoneUrl, 280) + '<div class="qr-url">' + esc(i.phoneUrl) + '</div>'; },
+      Account.openImports(box).then(function (i) { $('.qr-slot', box).innerHTML = UI.qr(i.phoneUrl, 280) + '<div class="qr-url">' + esc(i.phoneUrl) + '</div>'; },
         function (e) { $('.qr-slot', box).innerHTML = '<p class="dim">' + esc(e.message) + '</p>'; });
     });
 
@@ -259,17 +284,4 @@ var Account = (function () {
     var b = h(fn ? 'button' : 'div', 'set-row' + (fn ? ' f' : ''), Icon(icon, 30) + '<span><span class="t">' + esc(title) + '</span><span class="s">' + esc(sub) + '</span></span>');
     if (fn) b.onclick = fn; s.appendChild(b); return b;
   }
-
-  // Imports from the phone are picked up wherever you are in the app.
-  setInterval(function () {
-    if (!Profiles.started() || SpotifyApi.linked()) return;
-    Library.checkHelper(function (r) {
-      if (r.progress) return UI.toast(r.progress);
-      if (r.error) return UI.toast('Import failed: ' + r.error);
-      var n = r.playlists.length, songs = r.playlists.reduce(function (a, p) { return a + p.songs.length; }, 0);
-      UI.toast(n ? 'Imported ' + n + ' playlists (' + songs + ' songs)' : 'Nothing to import in those files');
-      UI.buildLibrary();
-      if (UI.current() === 'library' || UI.current() === 'settings') UI.refresh();
-    });
-  }, 6000);
 })();
