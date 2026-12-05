@@ -51,6 +51,7 @@ and I love OSS
 - Your TV will appear as TuneDeck TV in Spotify Connect, so you can control it even from your phone
 - Queue page where you can jump to any track
 - Shuffle and repeat as it works in Spotify
+- Turn off the TV and come back later, your last song is still there paused at the same spot, just press play
 - Like songs and add them to your playlist from the player
 
 ### Designed for the remote
