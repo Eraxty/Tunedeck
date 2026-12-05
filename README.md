@@ -4,13 +4,13 @@
 
 <h1 align="center">TuneDeck</h1>
 
-<p align="center">A fast optimized Spotify styled music player for LG webOS TVs (rooted with the Homebrew Channel)</p>
+<p align="center">A fast optimized Spotify styled music player for LG webOS TVs (Homebrew Channel or Developer Mode, no root)</p>
 
 <p align="center">
   <a href="https://github.com/Eraxty/Tunedeck/releases"><img src="https://img.shields.io/github/downloads/Eraxty/Tunedeck/total?style=for-the-badge&color=1DB954" alt="Downloads"></a>
   <a href="https://github.com/Eraxty/Tunedeck/releases/latest"><img src="https://img.shields.io/github/v/release/Eraxty/Tunedeck?style=for-the-badge&color=1DB954&label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/webOS%20TV-4.0%2B-A50034?style=for-the-badge" alt="webOS TV 4.0+">
-  <a href="https://github.com/webosbrew/webos-homebrew-channel"><img src="https://img.shields.io/badge/Homebrew%20Channel-root-6f42c1?style=for-the-badge" alt="Homebrew Channel"></a>
+  <a href="https://github.com/webosbrew/webos-homebrew-channel"><img src="https://img.shields.io/badge/Homebrew%20Channel-no%20root%20needed-6f42c1?style=for-the-badge" alt="Homebrew Channel"></a>
   <img src="https://img.shields.io/badge/Spotify-Premium-1DB954?style=for-the-badge&logo=spotify&logoColor=white" alt="Spotify Premium">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Eraxty/Tunedeck?style=for-the-badge" alt="MIT license"></a>
 </p>
@@ -68,10 +68,10 @@ and I love OSS
 
 ## Installation
 
-An LG TV rooted with the [Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel) for Spotify
-is needed since the Spotify sign-in requires a small helper process to be run on the TV as root. On the TV
-with only Developer Mode the application installs correctly and free music works, however, sign-in via
-Spotify does not.
+Any LG TV that can install apps through the [Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel)
+or Developer Mode works, root is not needed. Spotify sign-in and the phone imports use a small service that comes
+inside the app package. It only runs while the sign-in screen or the import card is open on the TV and it stops
+once you close them, so nothing is left running in the background.
 
 ### From the Homebrew Channel
 
@@ -95,8 +95,9 @@ Download `com.ice.tunedeck_<version>_all.ipk` from the
   ssh root@<tv-ip> "luna-send -i luna://com.webos.appInstallService/dev/install '{\"id\":\"com.ice.tunedeck\",\"ipkUrl\":\"/tmp/tunedeck.ipk\",\"subscribe\":true}'"
   ```
 
-Regardless of how you installed it, run TuneDeck once: on a rooted TV it installs its helper automatically
-via the Homebrew Channel and no additional steps are needed.
+Updating from 0.5 or older: those versions set up a helper that ran as root and started with the TV. On the
+first launch of 0.6 TuneDeck removes it through the Homebrew Channel (the boot link,
+`/var/lib/webosbrew/tunedeck` and its processes). If you never had it, nothing happens.
 
 ### Development
 
@@ -105,6 +106,16 @@ Rooted SSH and `ares-cli` on your computer:
 ```bash
 TV_HOST=root@<tv-ip> ./scripts/deploy.sh
 ./scripts/release.sh
+```
+
+Tests for the service run on normal Node and on Node 0.12 too, because that's what webOS 4 runs services
+on. The app test opens the app in Chromium with the real service behind it (Spotify's servers are mocked)
+and needs `playwright-core`.
+
+```bash
+NODE_PATH=test/stub node test/service-test.js
+docker run --rm -v "$PWD":/w -w /w -e NODE_PATH=test/stub node:0.12 node test/service-test.js
+CHROME=/path/to/chrome node test/app-test.js
 ```
 
 ## Spotify sign-in
@@ -127,8 +138,8 @@ and requires Spotify Premium.
    5. Copy your application's Client ID into the phone screen and click on Send to TV.
 
 4. Click Log in with Spotify. Your phone will warn you that the connection isn't secure; click on
-   Advanced, then Continue. This is the certificate of your TV which is used only to complete the
-   login process.
+   Advanced, then Continue. Your TV makes this certificate fresh for every sign-in and it is only used to
+   complete the login process.
 
 5. Log in to Spotify and click on Agree. Then the TV will log in by itself.
 
@@ -158,7 +169,11 @@ the app using your lg remote just like you do with other apps on the TV.
   [Babel](https://babeljs.io), which is part of it), and lets you know whether it works fully or partially
   because of its dependency on parts of Spotify desktop user interface which TuneDeck doesn't have.
 
-- **Logs**: it logs into `/tmp/tunedeck-app.log` on the TV (`ssh root@<tv-ip> cat /tmp/tunedeck-app.log`).
+- **“Not found. Scan the code on the TV again.”**: the address on your phone is from an older session. You get
+  a new address every time the sign-in screen or import card opens, so scan the code that the TV shows now.
+
+- **Logs**: they go to the console (`ares-inspect com.ice.tunedeck`). When a sign-in or import screen is open
+  they are also written into `/tmp/tunedeck-app.log` on the TV.
 
 ## Restrictions by Spotify (developer apps, 2026)
 
@@ -166,3 +181,4 @@ the app using your lg remote just like you do with other apps on the TV.
 - No automix playlists
 - No crossfade overlap or 8D for Spotify songs: Spotify's player for other apps plays one stream at a time
   and its audio can't be processed by the app
+

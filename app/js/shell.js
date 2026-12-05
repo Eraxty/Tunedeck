@@ -15,8 +15,11 @@ var UI = (function () {
 
   // ---------- images: lazy, over a music-note fallback ----------
   function artCss(url) { return url ? 'url("' + url + '"), url("assets/note.svg")' : ''; }
+  // Chromium 53 (webOS 4.x) has IntersectionObserver but not entry.isIntersecting (Chrome 58), so a card would
+  // never count as visible there; intersectionRatio works on both.
+  function seen(e) { return typeof e.isIntersecting === 'boolean' ? e.isIntersecting : e.intersectionRatio > 0; }
   var io = 'IntersectionObserver' in window ? new IntersectionObserver(function (es) {
-    es.forEach(function (e) { if (e.isIntersecting) { var el = e.target; el.style.backgroundImage = artCss(el.getAttribute('data-bg')); el.removeAttribute('data-bg'); io.unobserve(el); } });
+    es.forEach(function (e) { if (seen(e)) { var el = e.target; el.style.backgroundImage = artCss(el.getAttribute('data-bg')); el.removeAttribute('data-bg'); io.unobserve(el); } });
   }, { rootMargin: '700px' }) : null;
   function lazy(scope) {
     $$('[data-bg]', scope).forEach(function (el) {
