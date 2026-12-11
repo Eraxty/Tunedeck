@@ -59,7 +59,7 @@ var Account = (function () {
               ? 'Your Spotify key is saved on this TV: tap <i>Log in with Spotify</i>'
               : 'Follow the 3-minute setup on your phone to create your Spotify key (needs Premium)') +
             '</span></div>' +
-            '<div class="step"><b>3</b><span>When your phone says the connection isn’t private, tap <i>Advanced</i>, then <i>Continue</i>: it’s this TV’s own certificate</span></div>' +
+            '<div class="step"><b>3</b><span>When your phone says the connection isn’t private, tap <i>Advanced</i>, then <i>Proceed</i>: it’s this TV’s own certificate</span></div>' +
             '<p class="dim small">No phone? Open <b>' +
             esc(info.phoneUrl) +
             '</b> on any computer on the same Wi-Fi.</p>' +

@@ -393,6 +393,14 @@ Session.prototype.phone = function (req, res) {
     return send(res, 200, fs.readFileSync(this.opts.phoneHtml), 'text/html; charset=utf-8');
   }
 
+  if (/^img\/[a-z]+\.jpg$/.test(p) && req.method === 'GET') {
+    var file = path.join(path.dirname(this.opts.phoneHtml), p);
+
+    if (!fs.existsSync(file)) return send(res, 404, { error: 'not found' });
+
+    return send(res, 200, fs.readFileSync(file), 'image/jpeg');
+  }
+
   if (p === 'api/info') return send(res, 200, { callback: this.info().callback });
 
   if (p === 'api/login/status') {
