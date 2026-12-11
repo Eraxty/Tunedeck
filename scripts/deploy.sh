@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Development install over root SSH: builds the ipk (app and its service) and installs it. Never touches the
-# firmware. Does not launch the app.
+# dev install over root ssh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
