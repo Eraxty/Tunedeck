@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Builds a Homebrew Channel release into dist/: the ipk and its manifest (same fields as
-# webosbrew-toolbox-gen-manifest). Upload both to one GitHub release; the apps-repo package points at
-# releases/latest/download/com.ice.tunedeck.manifest.json.
+# builds dist/ (ipk + manifest) for a github release
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -13,8 +11,7 @@ SVC_VER=$(python3 -c 'import json; print(json.load(open("service/package.json"))
 [ "$VER" = "$CFG_VER" ] || { echo "appinfo.json ($VER) and config.js ($CFG_VER) versions differ"; exit 1; }
 [ "$VER" = "$SVC_VER" ] || { echo "appinfo.json ($VER) and service/package.json ($SVC_VER) versions differ"; exit 1; }
 
-# Only files git knows about may ship: anything untracked in app/ or service/ (tool caches, test output) stops
-# the build.
+# refuse untracked files
 EXTRA=$(git ls-files --others --exclude-standard app service; git ls-files --others --ignored --exclude-standard app service)
 [ -z "$EXTRA" ] || { echo "Untracked files in app/ or service/ would be packaged:"; echo "$EXTRA"; exit 1; }
 

@@ -1,382 +1,999 @@
-// One player interface over two engines:
-//  - Spotify: the official Web Playback SDK. The TV becomes a Spotify Connect device; playback, queue,
-//    shuffle and repeat live on Spotify's side and state arrives through player_state_changed.
-//  - Audius: a single <audio> element with a local queue (used when the profile has no Spotify account).
 var Playback = (function () {
-  var listeners = {}, context = null;
-  var state = { track: null, paused: true, shuffle: false, repeat: 'off', buffering: false, engine: null };
-  function on(type, fn) { (listeners[type] = listeners[type] || []).push(fn); }
-  function emit(type, data) { (listeners[type] || []).forEach(function (fn) { try { fn(data); } catch (e) { console.error(e); Log.add('listener', type, e.message); } }); }
-  function setTrack(t) {
-    var changed = (t && t.uri) !== (state.track && state.track.uri);
-    state.track = t;
-    if (changed) { emit('track', t); if (t) emit('played', { track: t, context: context }); }
+  var listeners = {},
+    context = null;
+
+  var state = {
+    track: null,
+    paused: true,
+    shuffle: false,
+    repeat: 'off',
+    buffering: false,
+    engine: null
+  };
+
+  function on(type, fn) {
+    (listeners[type] = listeners[type] || []).push(fn);
   }
 
-  // ---------------- Spotify engine ----------------
-  var sp = { player: null, device: null, ready: null, status: 'off', error: '', pos: 0, at: 0, dur: 0, next: [], prev: [], ctx: null };
+  function emit(type, data) {
+    (listeners[type] || []).forEach(function (fn) {
+      try {
+        fn(data);
+      } catch (e) {
+        console.error(e);
+        Log.add('listener', type, e.message);
+      }
+    });
+  }
+
+  function setTrack(t) {
+    var changed = (t && t.uri) !== (state.track && state.track.uri);
+
+    state.track = t;
+
+    if (changed) {
+      emit('track', t);
+      if (t) emit('played', { track: t, context: context });
+    }
+  }
+
+  var sp = {
+    player: null,
+    device: null,
+    ready: null,
+    status: 'off',
+    error: '',
+    pos: 0,
+    at: 0,
+    dur: 0,
+    next: [],
+    prev: [],
+    ctx: null
+  };
+
   function spTrack(t) {
     if (!t) return null;
-    var imgs = (t.album && t.album.images) || [], big = imgs[0] ? imgs[0].url : '', small = imgs.length ? imgs[imgs.length - 1].url : big;
-    // The 300px image for small covers: the 64px one looks soft on a TV.
-    imgs.forEach(function (i) { if (i.height && i.height <= 320 && i.height >= 200) small = i.url; });
+
+    var imgs = (t.album && t.album.images) || [],
+      big = imgs[0] ? imgs[0].url : '',
+      small = imgs.length ? imgs[imgs.length - 1].url : big;
+
+    imgs.forEach(function (i) {
+      if (i.height && i.height <= 320 && i.height >= 200) small = i.url;
+    });
+
     var aid = t.artists && t.artists[0] && t.artists[0].uri ? t.artists[0].uri.split(':')[2] : null;
-    return { uri: t.uri, id: t.id, name: t.name, artist_names: (t.artists || []).map(function (a) { return a.name; }), artist_id: aid,
-      album_name: t.album ? t.album.name : '', album_id: t.album && t.album.uri ? t.album.uri.split(':')[2] : null,
-      album_cover_url: big, cover_big: big, cover_small: small, duration: t.duration_ms || 0, src: { source: 'spotify' } };
+
+    return {
+      uri: t.uri,
+      id: t.id,
+      name: t.name,
+      artist_names: (t.artists || []).map(function (a) {
+        return a.name;
+      }),
+      artist_id: aid,
+      album_name: t.album ? t.album.name : '',
+      album_id: t.album && t.album.uri ? t.album.uri.split(':')[2] : null,
+      album_cover_url: big,
+      cover_big: big,
+      cover_small: small,
+      duration: t.duration_ms || 0,
+      src: { source: 'spotify' }
+    };
   }
+
   function spInit() {
     if (sp.ready) return sp.ready;
-    sp.status = 'loading'; emit('engine', sp);
+    sp.status = 'loading';
+    emit('engine', sp);
+
     sp.ready = new Promise(function (resolve, reject) {
-      var timer = setTimeout(function () { fail('Spotify player didn’t start (timed out)'); }, 25000);
-      function fail(msg) { clearTimeout(timer); sp.status = 'error'; sp.error = msg; Log.add('sdk fail', msg); emit('engine', sp); sp.ready = null; reject(new Error(msg)); }
+      var timer = setTimeout(function () {
+        fail('Spotify player didn’t start (timed out)');
+      }, 25000);
+
+      function fail(msg) {
+        clearTimeout(timer);
+        sp.status = 'error';
+        sp.error = msg;
+        Log.add('sdk fail', msg);
+        emit('engine', sp);
+        sp.ready = null;
+        reject(new Error(msg));
+      }
+
       window.onSpotifyWebPlaybackSDKReady = function () {
         Log.add('sdk script ready');
-        var p = new window.Spotify.Player({ name: CFG.deviceName, volume: 0.8, getOAuthToken: function (cb) { SpotifyApi.token().then(cb, function (e) { Log.add('token fail', e.message); }); } });
+
+        var p = new window.Spotify.Player({
+          name: CFG.deviceName,
+          volume: 0.8,
+          getOAuthToken: function (cb) {
+            SpotifyApi.token().then(cb, function (e) {
+              Log.add('token fail', e.message);
+            });
+          }
+        });
+
         sp.player = p;
-        p.addListener('ready', function (d) { clearTimeout(timer); sp.device = d.device_id; sp.status = 'ready'; Log.add('sdk ready', d.device_id); emit('engine', sp); resolve(d.device_id); });
-        p.addListener('not_ready', function (d) { Log.add('sdk not_ready', d.device_id); sp.status = 'loading'; emit('engine', sp); });
-        p.addListener('initialization_error', function (e) { fail('This TV’s browser can’t run Spotify playback: ' + e.message); });
-        p.addListener('authentication_error', function (e) { fail('Spotify sign-in problem: ' + e.message); });
-        p.addListener('account_error', function (e) { fail('Spotify playback needs Premium: ' + e.message); });
-        p.addListener('playback_error', function (e) { Log.add('playback_error', e.message); emit('error', { track: state.track, message: 'Spotify couldn’t play this: ' + e.message }); });
-        p.addListener('autoplay_failed', function () { Log.add('autoplay_failed'); });
+
+        p.addListener('ready', function (d) {
+          clearTimeout(timer);
+          sp.device = d.device_id;
+          sp.status = 'ready';
+          Log.add('sdk ready', d.device_id);
+          emit('engine', sp);
+          resolve(d.device_id);
+        });
+
+        p.addListener('not_ready', function (d) {
+          Log.add('sdk not_ready', d.device_id);
+          sp.status = 'loading';
+          emit('engine', sp);
+        });
+
+        p.addListener('initialization_error', function (e) {
+          fail('This TV’s browser can’t run Spotify playback: ' + e.message);
+        });
+
+        p.addListener('authentication_error', function (e) {
+          fail('Spotify sign-in problem: ' + e.message);
+        });
+
+        p.addListener('account_error', function (e) {
+          fail('Spotify playback needs Premium: ' + e.message);
+        });
+
+        p.addListener('playback_error', function (e) {
+          Log.add('playback_error', e.message);
+
+          emit('error', {
+            track: state.track,
+            message: 'Spotify couldn’t play this: ' + e.message
+          });
+        });
+
+        p.addListener('autoplay_failed', function () {
+          Log.add('autoplay_failed');
+        });
+
         p.addListener('player_state_changed', spState);
-        p.connect().then(function (ok) { Log.add('sdk connect', ok); if (!ok) fail('Spotify player couldn’t connect'); });
+
+        p.connect().then(function (ok) {
+          Log.add('sdk connect', ok);
+          if (!ok) fail('Spotify player couldn’t connect');
+        });
       };
+
       var s = document.createElement('script');
+
       s.src = 'https://sdk.scdn.co/spotify-player.js';
-      s.onerror = function () { fail('Couldn’t load Spotify’s player. Is the TV online?'); };
+
+      s.onerror = function () {
+        fail('Couldn’t load Spotify’s player. Is the TV online?');
+      };
+
       document.head.appendChild(s);
     });
+
     return sp.ready;
   }
+
   function spState(s) {
-    if (!s) { Log.add('state null (playback moved to another device)'); state.paused = true; emit('state', state); return; }
+    if (!s) {
+      Log.add('state null (playback moved to another device)');
+      state.paused = true;
+      emit('state', state);
+      return;
+    }
+
     pending = null;
     state.engine = 'spotify';
-    sp.pos = s.position; sp.at = Date.now(); sp.dur = s.duration; sp.ctx = s.context && s.context.uri;
-    sp.next = (s.track_window.next_tracks || []).map(spTrack); sp.prev = (s.track_window.previous_tracks || []).map(spTrack);
-    state.paused = s.paused; state.buffering = !!s.loading; state.shuffle = s.shuffle; state.repeat = ['off', 'all', 'track'][s.repeat_mode] || 'off';
+    sp.pos = s.position;
+    sp.at = Date.now();
+    sp.dur = s.duration;
+    sp.ctx = s.context && s.context.uri;
+    sp.next = (s.track_window.next_tracks || []).map(spTrack);
+    sp.prev = (s.track_window.previous_tracks || []).map(spTrack);
+    state.paused = s.paused;
+    state.buffering = !!s.loading;
+    state.shuffle = s.shuffle;
+    state.repeat = ['off', 'all', 'track'][s.repeat_mode] || 'off';
     setTrack(spTrack(s.track_window.current_track));
-    emit('state', state); emit('queue');
+    emit('state', state);
+    emit('queue');
   }
-  function spDev(path) { return path + (path.indexOf('?') < 0 ? '?' : '&') + 'device_id=' + sp.device; }
-  // quiet: reject instead of showing the error, so the caller can try something else.
+
+  function spDev(path) {
+    return path + (path.indexOf('?') < 0 ? '?' : '&') + 'device_id=' + sp.device;
+  }
+
   function spPlay(body, quiet, retried) {
-    if (body.uris) lastUris = body.uris; else if (body.context_uri) lastUris = null;
-    return spInit().then(function () {
-      if (sp.player.activateElement) sp.player.activateElement();
-      return SpotifyApi.call('PUT', spDev('/me/player/play'), body);
-    }).catch(function (e) {
-      Log.add('play fail', e.message, e.code);
-      // The device can drop off Spotify's list after the TV sleeps; reconnect once and retry.
-      if (e.code === 404 && sp.player && !/context|offset/i.test(e.message)) { sp.ready = null; sp.player.disconnect(); sp.player = null; return spPlay(body, quiet, retried); }
-      // A 5xx ("Bad gateway") often comes back even though the song started. Look first, then retry once.
-      if (e.code >= 500 && !retried) {
-        return new Promise(function (r) { setTimeout(r, 1500); }).then(function () {
-          if (state.track && !state.paused && wanted(body, state.track)) return;
-          return spPlay(body, quiet, true);
-        });
-      }
-      if (quiet) throw e;
-      emit('error', { track: null, message: e.message });
-    });
+    if (body.uris) lastUris = body.uris;
+    else if (body.context_uri) lastUris = null;
+
+    return spInit()
+      .then(function () {
+        if (sp.player.activateElement) sp.player.activateElement();
+        return SpotifyApi.call('PUT', spDev('/me/player/play'), body);
+      })
+      .catch(function (e) {
+        Log.add('play fail', e.message, e.code);
+
+        // device can drop off after the tv sleeps, reconnect and retry once
+        if (e.code === 404 && sp.player && !/context|offset/i.test(e.message)) {
+          sp.ready = null;
+          sp.player.disconnect();
+          sp.player = null;
+          return spPlay(body, quiet, retried);
+        }
+
+        if (e.code >= 500 && !retried) {
+          return new Promise(function (r) {
+            setTimeout(r, 1500);
+          }).then(function () {
+            if (state.track && !state.paused && wanted(body, state.track)) return;
+            return spPlay(body, quiet, true);
+          });
+        }
+
+        if (quiet) throw e;
+        emit('error', { track: null, message: e.message });
+      });
   }
-  // Whether the playing song is the one a play request asked for.
+
   function wanted(body, t) {
     if (body.offset && body.offset.uri) return body.offset.uri === t.uri;
     if (body.uris) return body.uris[(body.offset && body.offset.position) || 0] === t.uri;
     return !!body.context_uri && sp.ctx === body.context_uri;
   }
-  // Plays song i of the queue list shown to the user. Inside an album or playlist, Spotify starts the context
-  // at that song (the rest of the context follows); songs added with "Add to queue" or a context Spotify
-  // refuses fall back to playing the listed songs from that one on.
+
   function spJump(i, list) {
-    var t = list[i]; if (!t) return;
-    var uri = sp.ctx || (context && context.uri), rest = { uris: list.slice(i, i + 100).map(function (x) { return x.uri; }) };
-    if (uri && /^spotify:(album|playlist):|:collection$/.test(uri)) return spPlay({ context_uri: uri, offset: { uri: t.uri } }, true).catch(function () { return spPlay(rest); });
+    var t = list[i];
+
+    if (!t) return;
+
+    var uri = sp.ctx || (context && context.uri),
+      rest = {
+        uris: list.slice(i, i + 100).map(function (x) {
+          return x.uri;
+        })
+      };
+
+    if (uri && /^spotify:(album|playlist):|:collection$/.test(uri))
+      return spPlay({ context_uri: uri, offset: { uri: t.uri } }, true).catch(function () {
+        return spPlay(rest);
+      });
+
     return spPlay(rest);
   }
 
-  // ---------------- Audius engine ----------------
-  // Two <audio> elements so the end of one song and the start of the next can really overlap (crossfade).
-  // Audius audio is plain MP3 with CORS, so it can also run through Web Audio for the 8D effect.
-  // queue is the play order. While shuffle is on it holds the current song followed by the rest in a random
-  // order, and orig keeps the list's own order for when shuffle is turned off again.
-  var els = [new Audio(), new Audio()], ai = 0, queue = [], orig = null, idx = -1, errors = 0, xf = null, startAt = 0;
-  function au() { return els[ai]; }
+  var els = [new Audio(), new Audio()],
+    ai = 0,
+    queue = [],
+    orig = null,
+    idx = -1,
+    errors = 0,
+    xf = null,
+    startAt = 0;
+
+  function au() {
+    return els[ai];
+  }
+
   els.forEach(function (a, n) {
-    a.preload = 'auto'; a.crossOrigin = 'anonymous';
-    function mine() { return n === ai; }
-    a.addEventListener('playing', function () { if (!mine()) return; errors = 0; state.paused = false; state.buffering = false; emit('state', state); });
-    a.addEventListener('waiting', function () { if (!mine()) return; state.buffering = true; emit('state', state); });
-    a.addEventListener('pause', function () { if (!mine() || xf) return; state.paused = true; emit('state', state); });
-    a.addEventListener('ended', function () { if (mine()) auStep(1, true); });
+    a.preload = 'auto';
+    a.crossOrigin = 'anonymous';
+
+    function mine() {
+      return n === ai;
+    }
+
+    a.addEventListener('playing', function () {
+      if (!mine()) return;
+      errors = 0;
+      state.paused = false;
+      state.buffering = false;
+      emit('state', state);
+    });
+
+    a.addEventListener('waiting', function () {
+      if (!mine()) return;
+      state.buffering = true;
+      emit('state', state);
+    });
+
+    a.addEventListener('pause', function () {
+      if (!mine() || xf) return;
+      state.paused = true;
+      emit('state', state);
+    });
+
+    a.addEventListener('ended', function () {
+      if (mine()) auStep(1, true);
+    });
+
     a.addEventListener('error', function () {
       if (!mine() || !a.getAttribute('src')) return;
-      errors++; state.buffering = false;
+      errors++;
+      state.buffering = false;
       emit('error', { track: state.track, message: 'Could not play this track' });
-      if (errors < 3 && queue.length > 1) auStep(1, true); else { state.paused = true; emit('state', state); }
+
+      if (errors < 3 && queue.length > 1) auStep(1, true);
+      else {
+        state.paused = true;
+        emit('state', state);
+      }
     });
   });
-  function stopEl(a) { a.pause(); a.removeAttribute('src'); a.load(); }
-  function endCrossfade() { if (xf) { stopEl(xf.old); xf = null; } }
+
+  function stopEl(a) {
+    a.pause();
+    a.removeAttribute('src');
+    a.load();
+  }
+
+  function endCrossfade() {
+    if (xf) {
+      stopEl(xf.old);
+      xf = null;
+    }
+  }
+
   function auLoad() {
     endCrossfade();
-    var t = queue[idx], a = au();
+
+    var t = queue[idx],
+      a = au();
+
     state.engine = 'audius';
     setTrack(t || null);
-    if (!t) { stopEl(a); state.paused = true; emit('state', state); return; }
-    state.buffering = true;
-    a.volume = baseVol; applied = baseVol;
-    a.src = Sources.url(t.src);
-    if (startAt > 0) {
-      var at = startAt; startAt = 0;
-      a.addEventListener('loadedmetadata', function once() { a.removeEventListener('loadedmetadata', once); if (at < a.duration - 3) a.currentTime = at; });
+
+    if (!t) {
+      stopEl(a);
+      state.paused = true;
+      emit('state', state);
+      return;
     }
-    var p = a.play(); if (p && p.catch) p.catch(function () {});
+
+    state.buffering = true;
+    a.volume = baseVol;
+    applied = baseVol;
+    a.src = Sources.url(t.src);
+
+    if (startAt > 0) {
+      var at = startAt;
+
+      startAt = 0;
+
+      a.addEventListener('loadedmetadata', function once() {
+        a.removeEventListener('loadedmetadata', once);
+        if (at < a.duration - 3) a.currentTime = at;
+      });
+    }
+
+    var p = a.play();
+
+    if (p && p.catch) p.catch(function () {});
   }
-  // first, then the other songs of list in a random order (each once).
+
   function shuffled(list, first) {
-    var rest = list.filter(function (t) { return t !== first; });
-    for (var i = rest.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), x = rest[i]; rest[i] = rest[j]; rest[j] = x; }
+    var rest = list.filter(function (t) {
+      return t !== first;
+    });
+
+    for (var i = rest.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1)),
+        x = rest[i];
+
+      rest[i] = rest[j];
+      rest[j] = x;
+    }
+
     return [first].concat(rest);
   }
-  // Turning shuffle on keeps the current song playing and shuffles what follows; turning it off goes back
-  // to the list's order, carrying on after the current song.
+
   function reorder(on) {
-    var t = queue[idx]; if (!t) return;
-    if (on && !orig) { orig = queue; queue = shuffled(queue, t); idx = 0; }
-    else if (!on && orig) { queue = orig; orig = null; idx = Math.max(0, queue.indexOf(t)); }
+    var t = queue[idx];
+
+    if (!t) return;
+
+    if (on && !orig) {
+      orig = queue;
+      queue = shuffled(queue, t);
+      idx = 0;
+    } else if (!on && orig) {
+      queue = orig;
+      orig = null;
+      idx = Math.max(0, queue.indexOf(t));
+    }
+
     emit('queue');
   }
-  // Which song comes next (respecting repeat), or -1 at the end of the queue.
+
   function nextIndex(dir, auto) {
     if (!queue.length) return -1;
+
     var i = idx + dir;
+
     if (i >= queue.length) return state.repeat === 'all' || !auto ? 0 : -1;
     return i < 0 ? queue.length - 1 : i;
   }
+
   function auStep(dir, auto) {
     if (!queue.length) return;
-    if (auto && state.repeat === 'track') { au().currentTime = 0; au().play(); return; }
+
+    if (auto && state.repeat === 'track') {
+      au().currentTime = 0;
+      au().play();
+      return;
+    }
+
     var i = nextIndex(dir, auto);
-    if (i < 0) { au().pause(); return; }
-    idx = i; auLoad(); emit('queue');
+
+    if (i < 0) {
+      au().pause();
+      return;
+    }
+
+    idx = i;
+    auLoad();
+    emit('queue');
   }
-  // Starts the next song on the second element while the current one is still playing out.
+
   function crossfadeTo(i, ms) {
-    var old = au(); ai ^= 1; idx = i;
-    var a = au(), t = queue[i];
+    var old = au();
+
+    ai ^= 1;
+    idx = i;
+
+    var a = au(),
+      t = queue[i];
+
     xf = { old: old, at: Date.now(), ms: ms };
-    setTrack(t); emit('queue');
-    a.volume = 0; a.src = Sources.url(t.src);
-    var p = a.play(); if (p && p.catch) p.catch(function () {});
+    setTrack(t);
+    emit('queue');
+    a.volume = 0;
+    a.src = Sources.url(t.src);
+
+    var p = a.play();
+
+    if (p && p.catch) p.catch(function () {});
     route(a);
   }
 
-  // 8D: each element goes through a stereo panner swept left-right by a slow oscillator (Web Audio does the
-  // movement, no JavaScript runs per frame). On by default wherever it can work: free songs only, Spotify audio
-  // is locked to outside apps.
-  var ac = null, sweep = null, routed = [false, false];
-  function eightD() { return Store.get('eightD', true); }
+  var ac = null,
+    sweep = null,
+    routed = [false, false];
+
+  function eightD() {
+    return Store.get('eightD', true);
+  }
+
   function route(a) {
     if (!eightD() || !(window.AudioContext || window.webkitAudioContext)) return;
+
     try {
       if (!ac) {
         ac = new (window.AudioContext || window.webkitAudioContext)();
-        var osc = ac.createOscillator(); osc.frequency.value = 1 / 8;
-        sweep = ac.createGain(); sweep.gain.value = 0.85;
-        osc.connect(sweep); osc.start();
+
+        var osc = ac.createOscillator();
+
+        osc.frequency.value = 1 / 8;
+        sweep = ac.createGain();
+        sweep.gain.value = 0.85;
+        osc.connect(sweep);
+        osc.start();
       }
+
       var n = els.indexOf(a);
+
       if (routed[n]) return;
-      var src = ac.createMediaElementSource(a), pan = ac.createStereoPanner();
-      sweep.connect(pan.pan); src.connect(pan); pan.connect(ac.destination);
+
+      var src = ac.createMediaElementSource(a),
+        pan = ac.createStereoPanner();
+
+      sweep.connect(pan.pan);
+      src.connect(pan);
+      pan.connect(ac.destination);
       routed[n] = true;
-    } catch (e) { Log.add('8D unavailable', e.message); }
+    } catch (e) {
+      Log.add('8D unavailable', e.message);
+    }
   }
+
   function setEightD(on) {
     Store.set('eightD', !!on);
-    if (on) { route(els[0]); route(els[1]); }
+
+    if (on) {
+      route(els[0]);
+      route(els[1]);
+    }
+
     if (sweep) sweep.gain.value = on ? 0.85 : 0;
   }
 
-  function isSp() { return state.engine === 'spotify'; }
+  function isSp() {
+    return state.engine === 'spotify';
+  }
 
-  // Smooth transitions: free songs truly overlap (crossfade on two elements). Spotify's player for other apps
-  // plays one stream at a time, so a fade there is only a long dip in volume that sounds like a pause; Spotify
-  // songs play back to back at full volume.
-  var baseVol = 0.8, applied = -1, fadeMs = null;
-  function fadeLength() { if (fadeMs === null) fadeMs = Store.get('fadeMs', 6000); return fadeMs; }
+  var baseVol = 0.8,
+    applied = -1,
+    fadeMs = null;
+
+  function fadeLength() {
+    if (fadeMs === null) fadeMs = Store.get('fadeMs', 6000);
+    return fadeMs;
+  }
+
   function applyVolume(v) {
     if (Math.abs(v - applied) < 0.02) return;
     applied = v;
-    if (isSp()) { if (sp.player) sp.player.setVolume(Math.max(0.0001, v)); } else au().volume = v;
+
+    if (isSp()) {
+      if (sp.player) sp.player.setVolume(Math.max(0.0001, v));
+    } else au().volume = v;
   }
+
   setInterval(function () {
     if (!state.track || state.paused || isSp()) return;
-    var f = fadeLength(), d = duration(), left = d - position();
+
+    var f = fadeLength(),
+      d = duration(),
+      left = d - position();
+
     if (xf) {
       var k = Math.min(1, (Date.now() - xf.at) / xf.ms);
-      xf.old.volume = baseVol * (1 - k); au().volume = baseVol * k; applied = au().volume;
+
+      xf.old.volume = baseVol * (1 - k);
+      au().volume = baseVol * k;
+      applied = au().volume;
       if (k >= 1) endCrossfade();
       return;
     }
-    if (f && d > f * 3 && left < f && left > 300 && state.repeat !== 'track') { var i = nextIndex(1, true); if (i >= 0) crossfadeTo(i, Math.max(1000, left)); return; }
+
+    if (f && d > f * 3 && left < f && left > 300 && state.repeat !== 'track') {
+      var i = nextIndex(1, true);
+
+      if (i >= 0) crossfadeTo(i, Math.max(1000, left));
+      return;
+    }
+
     applyVolume(baseVol);
   }, 200);
 
-  // ---------------- picking up where you left off ----------------
-  // What was playing (song, queue or Spotify context, position) is saved for the profile as it plays. On the next
-  // launch it comes back paused at that spot, as Spotify's apps do; play carries on from there. Until then
-  // pending holds it, and seeking or skipping only moves it.
-  var pending = null, lastUris = null, saveTimer = null;
+  var pending = null,
+    lastUris = null,
+    saveTimer = null;
+
   function snapshot() {
     if (pending) return pending;
-    var t = state.track; if (!t || !t.src) return null;
-    var o = { engine: state.engine, track: t, pos: Math.round(position()), at: Date.now(), ctx: context, shuffle: state.shuffle, repeat: state.repeat };
-    if (isSp()) { o.spCtx = sp.ctx || (context && context.uri) || null; o.uris = lastUris; }
-    else { var from = Math.max(0, idx - 100); o.list = queue.slice(from, from + 300); o.idx = idx - from; }
+
+    var t = state.track;
+
+    if (!t || !t.src) return null;
+
+    var o = {
+      engine: state.engine,
+      track: t,
+      pos: Math.round(position()),
+      at: Date.now(),
+      ctx: context,
+      shuffle: state.shuffle,
+      repeat: state.repeat
+    };
+
+    if (isSp()) {
+      o.spCtx = sp.ctx || (context && context.uri) || null;
+      o.uris = lastUris;
+    } else {
+      var from = Math.max(0, idx - 100);
+
+      o.list = queue.slice(from, from + 300);
+      o.idx = idx - from;
+    }
+
     return o;
   }
+
   function save() {
-    clearTimeout(saveTimer); saveTimer = null;
+    clearTimeout(saveTimer);
+    saveTimer = null;
     if (!Store.profile()) return;
-    var o = snapshot(); if (o) Store.set('resume', o);
+
+    var o = snapshot();
+
+    if (o) Store.set('resume', o);
   }
-  function saveSoon() { if (!saveTimer) saveTimer = setTimeout(save, 1500); }
-  on('track', saveSoon); on('state', saveSoon); on('seek', saveSoon);
-  setInterval(function () { if (state.track && !state.paused) save(); }, 10000);
+
+  function saveSoon() {
+    if (!saveTimer) saveTimer = setTimeout(save, 1500);
+  }
+
+  on('track', saveSoon);
+  on('state', saveSoon);
+  on('seek', saveSoon);
+
+  setInterval(function () {
+    if (state.track && !state.paused) save();
+  }, 10000);
+
   window.addEventListener('pagehide', save);
   window.addEventListener('beforeunload', save);
-  document.addEventListener('visibilitychange', function () { if (document.hidden) save(); });
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) save();
+  });
 
   function restore() {
     var o = Store.get('resume', null);
+
     if (!o || !o.track || !o.track.src || state.track) return false;
     if ((o.engine === 'spotify') !== SpotifyApi.linked()) return false;
-    pending = o; context = o.ctx || null;
-    state.engine = o.engine; state.paused = true; state.buffering = false; state.shuffle = !!o.shuffle; state.repeat = o.repeat || 'off';
-    if (o.engine === 'spotify') { sp.pos = o.pos || 0; sp.at = Date.now(); sp.dur = o.track.duration || 0; sp.ctx = o.spCtx || null; lastUris = o.uris || null; }
-    else { queue = o.list && o.list.length ? o.list : [o.track]; orig = null; idx = Math.max(0, Math.min(queue.length - 1, o.idx | 0)); }
+    pending = o;
+    context = o.ctx || null;
+    state.engine = o.engine;
+    state.paused = true;
+    state.buffering = false;
+    state.shuffle = !!o.shuffle;
+    state.repeat = o.repeat || 'off';
+
+    if (o.engine === 'spotify') {
+      sp.pos = o.pos || 0;
+      sp.at = Date.now();
+      sp.dur = o.track.duration || 0;
+      sp.ctx = o.spCtx || null;
+      lastUris = o.uris || null;
+    } else {
+      queue = o.list && o.list.length ? o.list : [o.track];
+      orig = null;
+      idx = Math.max(0, Math.min(queue.length - 1, o.idx | 0));
+    }
+
     state.track = o.track;
-    emit('track', o.track); emit('state', state); emit('queue');
+    emit('track', o.track);
+    emit('state', state);
+    emit('queue');
     Log.add('restored', o.engine, o.track.name, Math.round((o.pos || 0) / 1000) + ' s');
     return true;
   }
-  // Starts the restored song. step 1 / -1 starts the song after / before it instead.
+
   function startPending(step) {
-    var o = pending; if (!o) return Promise.resolve();
+    var o = pending;
+
+    if (!o) return Promise.resolve();
     pending = null;
+
     if (o.engine !== 'spotify') {
-      if (step) { var i = nextIndex(step, false); if (i >= 0) idx = i; } else startAt = (o.pos || 0) / 1000;
-      route(au()); auLoad(); emit('queue');
+      if (step) {
+        var i = nextIndex(step, false);
+
+        if (i >= 0) idx = i;
+      } else startAt = (o.pos || 0) / 1000;
+
+      route(au());
+      auLoad();
+      emit('queue');
       return Promise.resolve();
     }
-    var t = o.track, pos = step ? 0 : Math.max(0, o.pos | 0), body;
-    if (o.spCtx && /^spotify:(album|playlist):|:collection$/.test(o.spCtx)) body = { context_uri: o.spCtx, offset: { uri: t.uri }, position_ms: pos };
-    else if (o.uris && o.uris.indexOf(t.uri) >= 0) body = { uris: o.uris, offset: { position: o.uris.indexOf(t.uri) }, position_ms: pos };
+
+    var t = o.track,
+      pos = step ? 0 : Math.max(0, o.pos | 0),
+      body;
+
+    if (o.spCtx && /^spotify:(album|playlist):|:collection$/.test(o.spCtx))
+      body = { context_uri: o.spCtx, offset: { uri: t.uri }, position_ms: pos };
+    else if (o.uris && o.uris.indexOf(t.uri) >= 0)
+      body = { uris: o.uris, offset: { position: o.uris.indexOf(t.uri) }, position_ms: pos };
     else body = { uris: [t.uri], position_ms: pos };
-    return spInit().then(function () {
-      // Something still playing on another device (your phone) is newer than what this TV saved: bring it over.
-      return SpotifyApi.get('/me/player').catch(function () { return null; });
-    }).then(function (now) {
-      if (now && now.is_playing && now.device && now.device.id !== sp.device) return SpotifyApi.call('PUT', '/me/player', { device_ids: [sp.device], play: true });
-      return spPlay(body, true).catch(function () { return spPlay({ uris: [t.uri], position_ms: pos }); }).then(function () {
-        if (step && sp.player) return step > 0 ? sp.player.nextTrack() : sp.player.previousTrack();
+
+    return spInit()
+      .then(function () {
+        return SpotifyApi.get('/me/player').catch(function () {
+          return null;
+        });
+      })
+      .then(function (now) {
+        if (now && now.is_playing && now.device && now.device.id !== sp.device)
+          return SpotifyApi.call('PUT', '/me/player', { device_ids: [sp.device], play: true });
+
+        return spPlay(body, true)
+          .catch(function () {
+            return spPlay({ uris: [t.uri], position_ms: pos });
+          })
+          .then(function () {
+            if (step && sp.player)
+              return step > 0 ? sp.player.nextTrack() : sp.player.previousTrack();
+          });
       });
-    });
   }
 
-  // ---------------- public ----------------
-  // ctx: where playback came from ({ kind, id, uri, name, cover }) for "recently played" and Spotify contexts.
   function play(tracks, start, ctx) {
     pending = null;
     context = ctx || null;
-    var list = tracks.filter(function (t) { return t && t.src; }), first = tracks[start || 0] || list[0], shuf = state.shuffle;
+
+    var list = tracks.filter(function (t) {
+        return t && t.src;
+      }),
+      first = tracks[start || 0] || list[0],
+      shuf = state.shuffle;
+
     if (!first) return;
-    // Play with shuffle on starts at a random song; picking a song starts there. Either way the rest is shuffled.
     if (shuf && start == null) first = list[Math.floor(Math.random() * list.length)];
+
     if (first.src.source === 'spotify') {
-      if (state.engine === 'audius') { endCrossfade(); au().pause(); }
+      if (state.engine === 'audius') {
+        endCrossfade();
+        au().pause();
+      }
+
       state.engine = 'spotify';
-      var body, uri = function (t) { return t.uri; };
-      if (ctx && ctx.uri && /^spotify:(album|playlist|artist):/.test(ctx.uri)) body = start == null && !shuf ? { context_uri: ctx.uri } : { context_uri: ctx.uri, offset: { uri: first.uri } };
-      else if (shuf) body = { uris: shuffled(list, first).slice(0, 100).map(uri), offset: { position: 0 } };
+
+      var body,
+        uri = function (t) {
+          return t.uri;
+        };
+
+      if (ctx && ctx.uri && /^spotify:(album|playlist|artist):/.test(ctx.uri))
+        body =
+          start == null && !shuf
+            ? { context_uri: ctx.uri }
+            : { context_uri: ctx.uri, offset: { uri: first.uri } };
+      else if (shuf)
+        body = { uris: shuffled(list, first).slice(0, 100).map(uri), offset: { position: 0 } };
       else {
-        var i = Math.max(0, list.indexOf(first)), from = Math.max(0, i - 20);
+        var i = Math.max(0, list.indexOf(first)),
+          from = Math.max(0, i - 20);
+
         body = { uris: list.slice(from, from + 100).map(uri), offset: { position: i - from } };
       }
-      // Spotify may not have taken the shuffle setting while the TV wasn't its active device yet.
-      return spPlay(body).then(function () { if (shuf && sp.device) return SpotifyApi.call('PUT', spDev('/me/player/shuffle?state=true')).catch(function () {}); });
+
+      return spPlay(body).then(function () {
+        if (shuf && sp.device)
+          return SpotifyApi.call('PUT', spDev('/me/player/shuffle?state=true')).catch(
+            function () {}
+          );
+      });
     }
+
     if (state.engine === 'spotify' && sp.player) sp.player.pause();
     endCrossfade();
-    queue = shuf ? shuffled(list, first) : list; orig = shuf ? list : null; idx = Math.max(0, queue.indexOf(first)); errors = 0;
+    queue = shuf ? shuffled(list, first) : list;
+    orig = shuf ? list : null;
+    idx = Math.max(0, queue.indexOf(first));
+    errors = 0;
     route(au());
-    auLoad(); emit('queue');
+    auLoad();
+    emit('queue');
   }
-  function playContext(ctx) { pending = null; context = ctx; state.engine = 'spotify'; return spPlay({ context_uri: ctx.uri }); }
-  function position() { if (pending) return pending.pos || 0; return isSp() ? (state.paused ? sp.pos : Math.min(sp.dur, sp.pos + Date.now() - sp.at)) : au().currentTime * 1000; }
-  function duration() { if (pending) return pending.track.duration || 0; if (isSp()) return sp.dur; return isFinite(au().duration) && au().duration > 0 ? au().duration * 1000 : (state.track ? state.track.duration : 0); }
+
+  function playContext(ctx) {
+    pending = null;
+    context = ctx;
+    state.engine = 'spotify';
+    return spPlay({ context_uri: ctx.uri });
+  }
+
+  function position() {
+    if (pending) return pending.pos || 0;
+
+    return isSp()
+      ? state.paused
+        ? sp.pos
+        : Math.min(sp.dur, sp.pos + Date.now() - sp.at)
+      : au().currentTime * 1000;
+  }
+
+  function duration() {
+    if (pending) return pending.track.duration || 0;
+    if (isSp()) return sp.dur;
+
+    return isFinite(au().duration) && au().duration > 0
+      ? au().duration * 1000
+      : state.track
+        ? state.track.duration
+        : 0;
+  }
+
   function seek(ms) {
     if (!state.track) return;
-    var d = duration(); ms = Math.max(0, Math.min(d ? d - 500 : ms, ms));
+
+    var d = duration();
+
+    ms = Math.max(0, Math.min(d ? d - 500 : ms, ms));
+
     if (pending) pending.pos = ms;
-    else if (isSp()) { sp.pos = ms; sp.at = Date.now(); if (sp.player) sp.player.seek(Math.round(ms)); }
-    else { endCrossfade(); au().currentTime = ms / 1000; }
+    else if (isSp()) {
+      sp.pos = ms;
+      sp.at = Date.now();
+      if (sp.player) sp.player.seek(Math.round(ms));
+    } else {
+      endCrossfade();
+      au().currentTime = ms / 1000;
+    }
+
     emit('seek', ms);
   }
 
   return {
-    on: on, play: play, playContext: playContext, state: state, seek: seek, duration: duration, position: position,
-    initSpotify: spInit, spotify: function () { return { status: sp.status, error: sp.error, device: sp.device }; },
-    toggle: function () { if (!state.track) return; if (pending) return startPending(0); if (isSp()) sp.player && sp.player.togglePlay(); else if (au().paused) au().play(); else { endCrossfade(); au().pause(); } },
-    resume: function () { if (!state.track) return; if (pending) return startPending(0); if (isSp()) sp.player && sp.player.resume(); else au().play(); },
-    pause: function () { if (pending) return; if (isSp()) sp.player && sp.player.pause(); else { endCrossfade(); au().pause(); } },
-    next: function () { if (pending) return startPending(1); if (isSp()) sp.player && sp.player.nextTrack(); else auStep(1, false); },
-    prev: function () { if (pending) { if (pending.pos > 4000) return seek(0); return startPending(-1); } if (isSp()) { if (position() > 4000) seek(0); else sp.player && sp.player.previousTrack(); } else if (au().currentTime > 4) seek(0); else auStep(-1, false); },
-    skipBy: function (ms) { seek(position() + ms); },
+    on: on,
+    play: play,
+    playContext: playContext,
+    state: state,
+    seek: seek,
+    duration: duration,
+    position: position,
+    initSpotify: spInit,
+    spotify: function () {
+      return { status: sp.status, error: sp.error, device: sp.device };
+    },
+    toggle: function () {
+      if (!state.track) return;
+      if (pending) return startPending(0);
+
+      if (isSp()) sp.player && sp.player.togglePlay();
+      else if (au().paused) au().play();
+      else {
+        endCrossfade();
+        au().pause();
+      }
+    },
+    resume: function () {
+      if (!state.track) return;
+      if (pending) return startPending(0);
+
+      if (isSp()) sp.player && sp.player.resume();
+      else au().play();
+    },
+    pause: function () {
+      if (pending) return;
+
+      if (isSp()) sp.player && sp.player.pause();
+      else {
+        endCrossfade();
+        au().pause();
+      }
+    },
+    next: function () {
+      if (pending) return startPending(1);
+
+      if (isSp()) sp.player && sp.player.nextTrack();
+      else auStep(1, false);
+    },
+    prev: function () {
+      if (pending) {
+        if (pending.pos > 4000) return seek(0);
+        return startPending(-1);
+      }
+
+      if (isSp()) {
+        if (position() > 4000) seek(0);
+        else sp.player && sp.player.previousTrack();
+      } else if (au().currentTime > 4) seek(0);
+      else auStep(-1, false);
+    },
+    skipBy: function (ms) {
+      seek(position() + ms);
+    },
     volume: function (v) {
-      if (v != null) { baseVol = Math.max(0, Math.min(1, v)); applied = -1; applyVolume(baseVol); emit('volume', baseVol); }
+      if (v != null) {
+        baseVol = Math.max(0, Math.min(1, v));
+        applied = -1;
+        applyVolume(baseVol);
+        emit('volume', baseVol);
+      }
+
       return baseVol;
     },
-    eightD: function (on) { if (on != null) setEightD(on); return eightD(); },
-    fade: function (ms) { if (ms != null) { fadeMs = ms; Store.set('fadeMs', ms); } return fadeLength(); },
+    eightD: function (on) {
+      if (on != null) setEightD(on);
+      return eightD();
+    },
+    fade: function (ms) {
+      if (ms != null) {
+        fadeMs = ms;
+        Store.set('fadeMs', ms);
+      }
+
+      return fadeLength();
+    },
     setShuffle: function (v) {
-      var was = state.shuffle; state.shuffle = !!v; emit('state', state);
+      var was = state.shuffle;
+
+      state.shuffle = !!v;
+      emit('state', state);
       if (!isSp() && was !== state.shuffle) reorder(state.shuffle);
-      if (isSp() && sp.device) SpotifyApi.call('PUT', spDev('/me/player/shuffle?state=' + !!v)).catch(function (e) { Log.add('shuffle', e.message); });
+
+      if (isSp() && sp.device)
+        SpotifyApi.call('PUT', spDev('/me/player/shuffle?state=' + !!v)).catch(function (e) {
+          Log.add('shuffle', e.message);
+        });
     },
     setRepeat: function (v) {
-      state.repeat = v; emit('state', state);
-      if (isSp() && sp.device) SpotifyApi.call('PUT', spDev('/me/player/repeat?state=' + ({ off: 'off', all: 'context', track: 'track' }[v]))).catch(function (e) { Log.add('repeat', e.message); });
+      state.repeat = v;
+      emit('state', state);
+
+      if (isSp() && sp.device)
+        SpotifyApi.call(
+          'PUT',
+          spDev('/me/player/repeat?state=' + { off: 'off', all: 'context', track: 'track' }[v])
+        ).catch(function (e) {
+          Log.add('repeat', e.message);
+        });
     },
     enqueue: function (t) {
       if (!t || !t.src) return;
-      if (t.src.source === 'spotify') { spInit().then(function () { return SpotifyApi.call('POST', spDev('/me/player/queue?uri=' + encodeURIComponent(t.uri))); }).then(function () { emit('queue'); }, function (e) { emit('error', { message: e.message }); }); return; }
+
+      if (t.src.source === 'spotify') {
+        spInit()
+          .then(function () {
+            return SpotifyApi.call(
+              'POST',
+              spDev('/me/player/queue?uri=' + encodeURIComponent(t.uri))
+            );
+          })
+          .then(
+            function () {
+              emit('queue');
+            },
+            function (e) {
+              emit('error', { message: e.message });
+            }
+          );
+
+        return;
+      }
+
       if (orig) orig.splice(orig.indexOf(queue[idx]) + 1, 0, t);
-      queue.splice(idx + 1, 0, t); emit('queue'); if (idx < 0) { idx = 0; auLoad(); }
+      queue.splice(idx + 1, 0, t);
+      emit('queue');
+
+      if (idx < 0) {
+        idx = 0;
+        auLoad();
+      }
     },
-    // i is a position in list (what the queue page shows: the current song first).
     jump: function (i, list) {
       pending = null;
       if (isSp()) return spJump(i, list || []);
-      if (queue[i]) { endCrossfade(); idx = i; auLoad(); emit('queue'); }
+
+      if (queue[i]) {
+        endCrossfade();
+        idx = i;
+        auLoad();
+        emit('queue');
+      }
     },
-    queue: function () { return isSp() ? (state.track ? [state.track].concat(sp.next) : []) : queue.slice(); },
-    // The full upcoming queue. The SDK only knows the next couple of songs, so Spotify's Web API is asked.
+    queue: function () {
+      return isSp() ? (state.track ? [state.track].concat(sp.next) : []) : queue.slice();
+    },
     fullQueue: function () {
       if (!isSp()) return Promise.resolve(queue.slice());
-      return SpotifyApi.get('/me/player/queue').then(function (j) {
-        var cur = j && j.currently_playing ? Cat.track(j.currently_playing) : state.track;
-        return [cur].concat(((j && j.queue) || []).map(function (t) { return Cat.track(t); })).filter(Boolean);
-      }, function () { return state.track ? [state.track].concat(sp.next) : []; });
+
+      return SpotifyApi.get('/me/player/queue').then(
+        function (j) {
+          var cur = j && j.currently_playing ? Cat.track(j.currently_playing) : state.track;
+
+          return [cur]
+            .concat(
+              ((j && j.queue) || []).map(function (t) {
+                return Cat.track(t);
+              })
+            )
+            .filter(Boolean);
+        },
+        function () {
+          return state.track ? [state.track].concat(sp.next) : [];
+        }
+      );
     },
-    index: function () { return isSp() ? 0 : idx; }, context: function () { return context; },
-    restore: restore, save: save
+    index: function () {
+      return isSp() ? 0 : idx;
+    },
+    context: function () {
+      return context;
+    },
+    restore: restore,
+    save: save
   };
 })();
