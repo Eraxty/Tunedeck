@@ -20,9 +20,13 @@ var SpotifyApi = (function () {
   // 5 accounts per key for apps not run by a company); the phone page sends it to the TV during sign-in.
   function clientId() { var a = auth(); return (a && a.clientId) || Store.get('clientId', null); }
 
-  // Starts a login; resolves with { phoneUrl } to show as a QR code. onDone(err) fires when it finishes.
+  // Starts a login; resolves with { phoneUrl, callback, moved } to show as a QR code. onDone(err) fires when it
+  // finishes, onProgress(step) as the phone gets further: 'opened', 'key', 'spotify'.
   // The phone page can send a different key mid-login; the login then restarts with that key.
-  function startLogin(onDone) {
+  // moved is the Redirect URI the saved key last signed in with when this TV's address has changed since: the
+  // Spotify app then refuses the login until the new address is added to it.
+  function startLogin(onDone, onProgress) {
+    var progress = onProgress || function () {};
     stopLogin();
     var me = ++loginId, verifier, cid, info;
     function live() { return me === loginId; }
@@ -34,13 +38,14 @@ var SpotifyApi = (function () {
       // Without a key yet, the phone shows the key setup first; the login URL is made once the key arrives.
       var url = cid ? CFG.spotifyAuth + '/authorize?' + form({ client_id: cid, response_type: 'code', redirect_uri: info.callback,
         scope: CFG.spotifyScopes, state: state, code_challenge_method: 'S256', code_challenge: challenge }) : null;
-      return Helper.call('login', { url: url, state: state, clientId: cid });
+      return Helper.call('login', { url: url, state: state, clientId: cid, oldCallback: cid ? lastCallback(cid) : null });
     }
     function onEvent(ev) {
       if (!live()) return;
       if (ev.event === 'closed') return finish(fail(ev.reason || 'The phone connection closed. Start again.', 'helper'));
+      if (ev.event === 'phone') return progress(ev.step);
       if (ev.event === 'clientId') {
-        Store.set('clientId', ev.clientId); Log.add('own key received');
+        Store.set('clientId', ev.clientId); Log.add('own key received'); progress('key');
         return register().catch(function (e) { finish(e); });
       }
       if (ev.event !== 'login') return;
@@ -50,17 +55,23 @@ var SpotifyApi = (function () {
       tokenRequest({ grant_type: 'authorization_code', code: ev.code, redirect_uri: info.callback, client_id: c, code_verifier: v })
         .then(function (res) {
           if (!res.ok) throw fail(res.j.error_description || res.j.error || 'Login failed');
-          save(res.j, { clientId: c }); onDone(null);
+          save(res.j, { clientId: c }); rememberCallback(c, info.callback); onDone(null);
         }).catch(onDone);
     }
     return Helper.open('signin', onEvent).then(function (i) {
       info = i;
       if (!live()) throw fail('cancelled');
       return register();
-    }).then(function () { return { phoneUrl: info.phoneUrl, callback: info.callback }; },
+    }).then(function () {
+      var old = cid && lastCallback(cid);
+      return { phoneUrl: info.phoneUrl, callback: info.callback, moved: old && old !== info.callback ? old : null };
+    },
       function (e) { if (live()) stopLogin(); throw e; });
   }
   function stopLogin() { loginId++; Helper.close('signin'); }
+  // The Redirect URI each key last signed in with (kept for the TV: the address belongs to the TV, not a profile).
+  function lastCallback(cid) { return (Store.gget('callbacks', {}) || {})[cid] || null; }
+  function rememberCallback(cid, cb) { var m = Store.gget('callbacks', {}) || {}; m[cid] = cb; Store.gset('callbacks', m); }
 
   function save(j, old) {
     access = j.access_token; exp = Date.now() + ((j.expires_in || 3600) - 60) * 1000;

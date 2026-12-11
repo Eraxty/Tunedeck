@@ -33,6 +33,7 @@ var Keyboard = (function () {
       return false;
     };
     el.value = function () { return value; };
+    el.setValue = function (v) { value = v || ''; if (opts.onChange) opts.onChange(value); };
     return el;
   }
   return { create: create };

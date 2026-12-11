@@ -3,21 +3,26 @@ var Account = (function () {
   var h = UI.h, esc = UI.esc;
   // Sign in to Spotify from the TV: a QR code opens the login on the phone; TuneDeck's service relays the result.
   function signIn(done) {
-    var d = null;
+    var d = null, steps = { opened: 'Phone connected ✓ Follow the steps on it.', key: 'Your Spotify key arrived ✓ Now tap “Log in with Spotify” on the phone.', spotify: 'Logging in on Spotify… Tap Agree on the phone.' };
+    function progress(step) {
+      var el = d && d.el.querySelector('.si-wait');
+      if (el && steps[step]) { el.textContent = steps[step]; el.classList.add('live'); }
+    }
     SpotifyApi.startLogin(function (err) {
       if (d) d.close();
       if (err) { UI.toast(err.message); Log.add('login fail', err.message); return done && done(err); }
       Cat.clear();
       SpotifyApi.me().then(function (m) { Profiles.linkSpotify(m); UI.toast('Signed in as ' + m.name); if (done) done(null, m); },
         function (e) { UI.toast(e.message); if (done) done(e); });
-    }).then(function (info) {
+    }, progress).then(function (info) {
       d = UI.dialog('Sign in with Spotify',
         '<div class="signin">' + UI.qr(info.phoneUrl, 320) + '<div class="si-steps">' +
+        (info.moved ? '<div class="si-moved"><b>This TV’s address changed</b> since you last signed in. Your phone will show the new Redirect URI to add to your Spotify app: <b>' + esc(info.callback) + '</b></div>' : '') +
         '<div class="step"><b>1</b><span>Put your phone on the <b>same Wi-Fi as this TV</b> and scan the code</span></div>' +
         '<div class="step"><b>2</b><span>' + (Store.get('clientId', null) ? 'Your Spotify key is saved on this TV: tap <i>Log in with Spotify</i>' : 'Follow the 3-minute setup on your phone to create your Spotify key (needs Premium)') + '</span></div>' +
         '<div class="step"><b>3</b><span>When your phone says the connection isn’t private, tap <i>Advanced</i>, then <i>Continue</i>: it’s this TV’s own certificate</span></div>' +
         '<p class="dim small">No phone? Open <b>' + esc(info.phoneUrl) + '</b> on any computer on the same Wi-Fi.</p>' +
-        '<p class="dim small">Waiting for you to log in…</p></div></div>',
+        '<p class="si-wait dim small">Waiting for your phone…</p></div></div>',
         [{ label: 'Cancel', back: true, onClick: function () { SpotifyApi.stopLogin(); if (done) done(new Error('cancelled')); } }]);
     }, function (e) { UI.toast(e.message); if (done) done(e); });
   }
@@ -275,6 +280,17 @@ var Account = (function () {
     });
 
     section(root, 'About', function (s) {
+      var up = row(s, 'download', '', '', function () {
+        paintUp('Checking…');
+        Updates.check(true).then(function (v) { paintUp(); if (!v) UI.toast('TuneDeck is up to date'); });
+      });
+      function paintUp(busy) {
+        var v = Updates.available();
+        up.querySelector('.t').textContent = busy || (v ? 'TuneDeck ' + v + ' is available' : 'TuneDeck ' + CFG.version + ' · up to date');
+        up.querySelector('.s').textContent = v ? 'Open the Homebrew Channel on this TV, choose TuneDeck and press Update' : 'Select to check for a newer version';
+        up.classList.toggle('on', !!v);
+      }
+      paintUp();
       s.appendChild(h('p', 'dim about-txt', 'TuneDeck ' + CFG.version + '. Spotify playback through Spotify’s Web Playback SDK. Free music from Audius. Lyrics from LRCLIB. Themes and extensions from the Spicetify community.'));
     });
     Focus.first(root);

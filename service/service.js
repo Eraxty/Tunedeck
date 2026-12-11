@@ -8,7 +8,9 @@
 //   session    {subscribe:true} -> {event:'ready', phoneUrl, callback, version}, then events:
 //              {event:'clientId', clientId}  {event:'login', code, state | error}
 //              {event:'import', id, from, size}  {event:'closed', reason}
-//   login      {url, state, clientId}  the login the phone page should start
+//              {event:'phone', step: 'opened' | 'spotify'}   how far the phone has got
+//   login      {url, state, clientId, oldCallback}  the login the phone page should start; oldCallback is the
+//              Redirect URI this key last signed in with, so the phone can warn when the TV's address changed
 //   importData {id, offset}            -> {data, next, total}: a piece of the import's JSON
 //   importDone {id}
 //   log        {lines}                 appends to /tmp/tunedeck-app.log (tmpfs, capped)
