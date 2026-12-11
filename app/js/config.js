@@ -3,6 +3,7 @@
 var CFG = {
   appName: 'tunedeck',
   version: '0.6.0',
+  repo: 'Eraxty/Tunedeck',
   audius: 'https://api.audius.co/v1',
   lrclib: 'https://lrclib.net/api',
   spotifyApi: 'https://api.spotify.com/v1',

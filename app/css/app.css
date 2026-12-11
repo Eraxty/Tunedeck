@@ -509,3 +509,7 @@ h3{font-size:26px;font-weight:700}
 .pl-art{transition:transform .6s var(--ease)}
 .player:not(.no-lyrics) .pl-art{transform:none}
 
+
+/* sign-in progress and the changed-address warning */
+.si-wait.live { color: var(--spice-text, #fff); font-weight: 600; opacity: 1; }
+.si-moved { background: rgba(255, 190, 0, .14); border: 2px solid rgba(255, 190, 0, .5); border-radius: 12px; padding: 14px 18px; margin-bottom: 16px; font-size: 22px; line-height: 1.4; }

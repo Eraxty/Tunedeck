@@ -187,10 +187,19 @@ Session.prototype.phone = function (req, res) {
   if (u.pathname.indexOf(prefix + '/') !== 0) return this.wrong(req, res);
   var p = u.pathname.slice(prefix.length + 1), self = this;
 
-  if (p === '' && req.method === 'GET') return send(res, 200, fs.readFileSync(this.opts.phoneHtml), 'text/html; charset=utf-8');
+  if (p === '' && req.method === 'GET') {
+    // The TV shows "phone connected" so you know the QR code worked.
+    this.emit({ event: 'phone', step: 'opened' });
+    return send(res, 200, fs.readFileSync(this.opts.phoneHtml), 'text/html; charset=utf-8');
+  }
   if (p === 'api/info') return send(res, 200, { callback: this.info().callback });
-  // Is a Spotify login waiting on the TV, and with which app key?
-  if (p === 'api/login/status') return send(res, 200, { pending: !!this.login, clientId: this.login ? this.login.clientId || null : null });
+  // Is a Spotify login waiting on the TV, with which app key, and has this TV's address changed since that key
+  // last signed in (its Redirect URI in the Spotify app then no longer matches)?
+  if (p === 'api/login/status') {
+    var l = this.login, cb = this.info().callback;
+    return send(res, 200, { pending: !!l, clientId: l ? l.clientId || null : null, callback: cb,
+      oldCallback: l && l.oldCallback && l.oldCallback !== cb ? l.oldCallback : null });
+  }
   // The person's own Spotify app key (Client ID); the TV restarts its login with it.
   if (p === 'api/clientid' && req.method === 'POST') {
     return readBody(req, 4096, function (err, buf) {
@@ -205,6 +214,7 @@ Session.prototype.phone = function (req, res) {
   if (p === 'api/upload' && req.method === 'POST') return this.upload(req, res, String(u.query.name || 'upload'));
   if (p === 'login' && req.method === 'GET') {
     if (!this.login) return send(res, 200, page('Nothing to sign in yet', 'On the TV, open <b>Settings</b> and choose <b>Sign in with Spotify</b> first.'), 'text/html; charset=utf-8');
+    if (this.login.url) this.emit({ event: 'phone', step: 'spotify' });
     return redirect(res, this.login.url || prefix + '/');
   }
   send(res, 404, { error: 'not found' });
@@ -259,7 +269,8 @@ Session.prototype.callback = function (req, res) {
 
 Session.prototype.setLogin = function (l) {
   this.login = { url: typeof l.url === 'string' && /^https:\/\/accounts\.spotify\.com\//.test(l.url) ? l.url : null,
-    state: typeof l.state === 'string' ? l.state : null, clientId: typeof l.clientId === 'string' ? l.clientId : null };
+    state: typeof l.state === 'string' ? l.state : null, clientId: typeof l.clientId === 'string' ? l.clientId : null,
+    oldCallback: typeof l.oldCallback === 'string' && /^https:\/\/[\w.:-]+\/callback$/.test(l.oldCallback) ? l.oldCallback : null };
 };
 
 // The app reads an import in pieces (one luna message each), then marks it done.
