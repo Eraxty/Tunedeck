@@ -150,6 +150,14 @@
       .hint.bad {
         color: #ff7a7a;
       }
+      .shot {
+        display: block;
+        width: 100%;
+        max-width: 360px;
+        margin: 12px 0 4px;
+        border-radius: 12px;
+        border: 1px solid #333;
+      }
       input.good {
         border-color: #1db954;
       }
@@ -203,7 +211,7 @@
         </details>
         <p class="note">
           When your phone warns the connection isn’t private, tap <b>Advanced</b>, then
-          <b>Continue</b>: that’s your TV’s own certificate.
+          <b>Proceed to …</b>: that’s your TV’s own certificate.
         </p>
         <button class="btn alt" id="showSetup">Use a different key</button>
       </div>
@@ -218,28 +226,40 @@
       <div class="card">
         <ol>
           <li>
-            Open the Spotify developer dashboard and log in with <b>your</b> Spotify account. Accept
-            the terms if it asks.
+            Open the Spotify developer dashboard and log in with <b>your</b> Spotify account. The
+            first time, tick the box and tap <b>Accept the terms</b>.
             <a
               class="btn alt"
-              href="https://developer.spotify.com/dashboard/create"
+              href="https://developer.spotify.com/dashboard"
               target="_blank"
               rel="noopener"
               >Open Spotify dashboard</a
             >
+            <img class="shot" src="img/terms.jpg" alt="Spotify Developer Terms: tick the box, then Accept the terms" loading="lazy" />
           </li>
-          <li>Create an app. Name: <b>TuneDeck</b>. Description: anything, e.g. “My TV”.</li>
+          <li>
+            Tap <b>Create app</b>.
+            <img class="shot" src="img/create.jpg" alt="Dashboard with the Create app button" loading="lazy" />
+          </li>
+          <li>
+            App name: <b>TuneDeck</b>. Description: anything, e.g. “Music on my TV”. Leave Website
+            empty.
+            <img class="shot" src="img/details.jpg" alt="App name TuneDeck and a description filled in" loading="lazy" />
+          </li>
           <li>
             Under <b>Redirect URIs</b>, paste this address and tap <b>Add</b>:
             <div class="copy"><code id="cb">…</code><button data-copy="cb">Copy</button></div>
+            <p class="note">
+              Use Copy and paste it, don’t type it: phone keyboards turn the first letter into a
+              capital H, and Spotify then refuses the login.
+            </p>
+            Then tick <b>I understand and agree</b> and tap <b>Save</b>.
+            <img class="shot" src="img/redirect.jpg" alt="Redirect URI added, terms ticked, Save" loading="lazy" />
           </li>
           <li>
-            Under <b>Which API/SDKs</b>, tick <b>Web API</b> and <b>Web Playback SDK</b>. Agree to
-            the terms and tap <b>Save</b>.
-          </li>
-          <li>
-            On your new app’s page, open <b>Settings</b>, copy the <b>Client ID</b> and paste it
+            Your app’s page opens. Tap the copy button next to the <b>Client ID</b> and paste it
             here:
+            <img class="shot" src="img/clientid.jpg" alt="The app page with the Client ID and its copy button" loading="lazy" />
             <input
               type="text"
               id="cid"
@@ -253,8 +273,10 @@
             <div class="status" id="cidStatus"></div>
           </li>
           <li>
-            Then log in. When your phone warns the connection isn’t private, tap <b>Advanced</b>,
-            then <b>Continue</b>: that’s your TV’s own certificate.
+            Then log in. Your phone will warn that the connection isn’t private: that’s your TV’s
+            own certificate. Tap <b>Advanced</b>, then <b>Proceed to …</b> (on iPhone:
+            <b>Show Details</b>, then <b>visit this website</b>).
+            <img class="shot" src="img/warning.jpg" alt="Connection not private: Advanced, then Proceed" loading="lazy" />
             <a class="btn" id="loginOwn" href="login" aria-disabled="true">Log in with Spotify</a>
           </li>
         </ol>

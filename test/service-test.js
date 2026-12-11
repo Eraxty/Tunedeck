@@ -406,6 +406,25 @@ test('the bare code redirects to the page', function () {
   });
 });
 
+test('the phone page images are served, and nothing else from that folder', function () {
+  return session().then(function (s) {
+    var c = code(s);
+
+    return Promise.all([
+      req('GET', '/' + c + '/img/create.jpg'),
+      req('GET', '/' + c + '/img/missing.jpg'),
+      req('GET', '/' + c + '/img/../session.js'),
+      req('GET', '/' + c + '/img/create.png')
+    ]).then(function (rs) {
+      eq(rs[0].status, 200, 'real image');
+      eq(rs[0].headers['content-type'], 'image/jpeg', 'image type');
+      eq(rs[1].status, 404, 'missing image');
+      eq(rs[2].status, 404, 'path outside img');
+      eq(rs[3].status, 404, 'other extension');
+    });
+  });
+});
+
 test('guessing ends the session after too many wrong paths (favicon does not count)', function () {
   var s;
 

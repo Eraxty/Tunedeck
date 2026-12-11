@@ -139,7 +139,7 @@ and requires Spotify Premium.
    5. Copy your application's Client ID into the phone screen and click on Send to TV.
 
 4. Click Log in with Spotify. Your phone will warn you that the connection isn't secure; click on
-   Advanced, then Continue. Your TV makes this certificate fresh for every sign-in and it is only used to
+   Advanced, then Proceed. Your TV makes this certificate fresh for every sign-in and it is only used to
    complete the login process.
 
 5. Log in to Spotify and click on Agree. Then the TV will log in by itself.
