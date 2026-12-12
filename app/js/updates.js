@@ -56,12 +56,28 @@ var Updates = (function () {
       );
   }
 
+  function tell(v) {
+    UI.dialog(
+      'Update TuneDeck',
+      '<p>TuneDeck ' +
+        v +
+        ' is out. You have ' +
+        CFG.version +
+        '.</p><p class="dim">Please update it from the Homebrew Channel: open Homebrew Channel, choose TuneDeck and press Update.</p>',
+      [{ label: 'OK', back: true }]
+    );
+  }
+
   function start() {
     setTimeout(function () {
       check(false).then(function (v) {
-        if (!v || Store.gget('updateToldFor', null) === v) return;
-        Store.gset('updateToldFor', v);
-        UI.toast('TuneDeck ' + v + ' is out. Update it in the Homebrew Channel.');
+        var told = Store.gget('updateTold', null);
+
+        if (!v) return;
+        if (told && told.version === v && Date.now() - told.t < DAY) return;
+
+        Store.gset('updateTold', { version: v, t: Date.now() });
+        tell(v);
       });
     }, 8000);
   }
