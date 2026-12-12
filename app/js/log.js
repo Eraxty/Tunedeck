@@ -1,5 +1,6 @@
 var Log = (function () {
   var q = [],
+    recent = [],
     busy = false;
 
   function flush() {
@@ -36,6 +37,9 @@ var Log = (function () {
 
     q.push(line.slice(0, 4000));
     if (q.length > 200) q.shift();
+
+    recent.push(line.slice(0, 400));
+    if (recent.length > 80) recent.shift();
     setTimeout(flush, 300);
   }
 
@@ -48,5 +52,9 @@ var Log = (function () {
   });
 
   add('start', navigator.userAgent);
-  return { add: add, flush: flush };
+  function lines() {
+    return recent.slice();
+  }
+
+  return { add: add, flush: flush, lines: lines };
 })();

@@ -2559,3 +2559,14 @@ h3 {
   font-size: 22px;
   line-height: 1.4;
 }
+
+.diag {
+  margin: 12px 0 0;
+  padding: 16px;
+  border-radius: 10px;
+  background: #0b0b0c;
+  color: #cfcfcf;
+  font: 17px/1.45 monospace;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

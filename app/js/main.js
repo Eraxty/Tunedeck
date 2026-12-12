@@ -8,6 +8,7 @@ Profiles.start(function () {
   UI.go('home');
   Playback.restore();
   Updates.start();
+  Diag.probe();
 
   if (SpotifyApi.linked()) {
     SpotifyApi.me().catch(function (e) {

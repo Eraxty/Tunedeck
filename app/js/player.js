@@ -145,7 +145,9 @@ var Playback = (function () {
         });
 
         p.addListener('playback_error', function (e) {
-          Log.add('playback_error', e.message);
+          var played = sp.at ? sp.pos + (state.paused ? 0 : Date.now() - sp.at) : 0;
+
+          Log.add('playback_error', e.message, 'at ' + Math.round(played / 1000) + 's');
 
           emit('error', {
             track: state.track,

@@ -935,6 +935,8 @@ var Account = (function () {
 
       paintUp();
 
+      row(s, 'text', 'Diagnostics', 'What TuneDeck logged on this TV, for bug reports', showLog);
+
       s.appendChild(
         h(
           'p',
@@ -948,6 +950,25 @@ var Account = (function () {
 
     Focus.first(root);
   });
+
+  function showLog() {
+    var lines = Log.lines()
+      .filter(function (l) {
+        return !/ start Mozilla/.test(l);
+      })
+      .slice(-22)
+      .map(function (l) {
+        return l.slice(11, 19) + l.slice(24, 170);
+      });
+
+    UI.dialog(
+      'Diagnostics',
+      '<p class="dim">Take a photo of this and add it to your bug report on GitHub.</p><pre class="diag">' +
+        esc(lines.join('\n') || 'Nothing logged yet') +
+        '</pre>',
+      [{ label: 'Close', back: true }]
+    ).el.querySelector('.dialog').classList.add('xwide');
+  }
 
   function section(root, title, fill) {
     var s = h('section', 'set-sec', '<h2>' + esc(title) + '</h2>');
