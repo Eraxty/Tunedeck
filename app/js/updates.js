@@ -36,17 +36,15 @@ var Updates = (function () {
 
     if (!force && k && Date.now() - k.t < DAY) return Promise.resolve(available());
 
-    return fetch('https://api.github.com/repos/' + CFG.repo + '/releases/latest', {
-      headers: { Accept: 'application/vnd.github+json' }
-    })
+    return fetch('https://repo.webosbrew.org/api/apps/com.ice.tunedeck/releases/latest.json')
       .then(function (r) {
-        if (!r.ok) throw new Error('GitHub ' + r.status);
+        if (!r.ok) throw new Error('Homebrew ' + r.status);
         return r.json();
       })
       .then(
         function (j) {
-          if (!j || !j.tag_name || j.draft || j.prerelease) throw new Error('no release');
-          Store.gset('update', { t: Date.now(), version: String(j.tag_name).replace(/^v/i, '') });
+          if (!j || !j.manifest || !j.manifest.version) throw new Error('no release');
+          Store.gset('update', { t: Date.now(), version: String(j.manifest.version) });
           return available();
         },
         function (e) {
