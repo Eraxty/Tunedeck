@@ -2570,3 +2570,26 @@ h3 {
   white-space: pre-wrap;
   word-break: break-all;
 }
+#boot {
+  display: none;
+}
+.boot #boot {
+  display: block;
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1920px;
+  height: 1080px;
+  z-index: 9999;
+  background: #121212;
+}
+#boot img {
+  position: absolute;
+  top: 460px;
+  left: 880px;
+  width: 160px;
+  height: 160px;
+}
+.boot #npv {
+  transition: none;
+}

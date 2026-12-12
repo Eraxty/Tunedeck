@@ -18,3 +18,27 @@ Profiles.start(function () {
     Playback.initSpotify().catch(function () {});
   }
 });
+
+(function reveal() {
+  var shown = false;
+
+  function show() {
+    if (shown) return;
+    shown = true;
+    Log.add('shown', Math.round(performance.now()) + 'ms');
+
+    requestAnimationFrame(function () {
+      document.body.classList.remove('boot');
+    });
+  }
+
+  if (!document.fonts || !document.fonts.load) return show();
+
+  Promise.all(
+    ['400', '600', '700', '800'].map(function (weight) {
+      return document.fonts.load(weight + ' 22px Figtree');
+    })
+  ).then(show, show);
+
+  setTimeout(show, 1000);
+})();

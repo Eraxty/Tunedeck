@@ -183,22 +183,49 @@ var Cat = (function () {
     return likedLoaded;
   }
 
-  var cache = {};
+  var cache = {},
+    usedKept = {};
+
+  var KEEP = ['playlists', 'albums', 'following', 'topA', 'topT', 'recent'];
 
   function memo(key, ms, fn) {
     var c = cache[key];
 
     if (c && Date.now() - c.t < ms) return c.p;
 
-    var p = fn();
+    var p = fn(),
+      entry = { t: Date.now(), p: p };
 
-    cache[key] = { t: Date.now(), p: p };
+    cache[key] = entry;
 
     p.catch(function () {
-      delete cache[key];
+      if (cache[key] === entry) delete cache[key];
     });
 
-    return p;
+    if (KEEP.indexOf(key) < 0) return p;
+
+    var kept = usedKept[key] ? null : Store.get('cat:' + key, null);
+
+    usedKept[key] = true;
+
+    p.then(
+      function (v) {
+        Store.set('cat:' + key, v);
+        if (cache[key] === entry) entry.p = p;
+      },
+      function () {}
+    );
+
+    if (!kept) return p;
+
+    // show last launch's copy until the fresh one arrives
+    entry.p = Promise.resolve(kept);
+    return entry.p;
+  }
+
+  function forget(key) {
+    delete cache[key];
+    Store.set('cat:' + key, null);
   }
 
   return {
@@ -519,9 +546,9 @@ var Cat = (function () {
       if (on) cache.saved[item.uri] = 1;
       else delete cache.saved[item.uri];
 
-      delete cache.albums;
-      delete cache.following;
-      delete cache.playlists;
+      forget('albums');
+      forget('following');
+      forget('playlists');
 
       return SpotifyApi.call(
         on ? 'PUT' : 'DELETE',
@@ -712,6 +739,7 @@ var Cat = (function () {
       );
     },
     clear: function () {
+      KEEP.forEach(forget);
       cache = {};
       likedLoaded = null;
       likedSet = {};
