@@ -191,7 +191,64 @@
       });
   });
 
-  var lastQuery = '';
+  var lastQuery = '',
+    searchCache = {},
+    cacheKeys = [];
+
+  function cachedSearch(q) {
+    var key = Cat.provider() + ':' + q.trim().toLowerCase(),
+      hit = searchCache[key];
+
+    if (hit && Date.now() - hit.t < 300000) return hit.p;
+
+    var p = Cat.search(q);
+
+    searchCache[key] = { t: Date.now(), p: p };
+    cacheKeys.push(key);
+    if (cacheKeys.length > 30) delete searchCache[cacheKeys.shift()];
+
+    p.catch(function () {
+      if (searchCache[key] && searchCache[key].p === p) delete searchCache[key];
+    });
+
+    return p;
+  }
+
+  function recentKey(it) {
+    return it.uri || (it.kind || 'track') + ':' + it.id;
+  }
+
+  function recentSearches() {
+    return Store.get('recentSearch', []);
+  }
+
+  function remember(it) {
+    var keep = {};
+
+    Object.keys(it).forEach(function (k) {
+      if (k.charAt(0) !== '_') keep[k] = it[k];
+    });
+
+    var key = recentKey(keep),
+      list = recentSearches().filter(function (x) {
+        return recentKey(x) !== key;
+      });
+
+    list.unshift(keep);
+    Store.set('recentSearch', list.slice(0, 8));
+  }
+
+  function episodeInfo(t) {
+    var p = Playback.episodePos(t),
+      date = t.date || '',
+      mins = Math.max(1, Math.round((p.dur - p.pos) / 60000)),
+      sep = date ? ' · ' : '',
+      left = mins < 60 ? mins + ' min' : Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min';
+
+    if (p.played) return date + sep + 'Played';
+    if (p.pos > 5000 && p.dur) return date + sep + left + ' left';
+    return date;
+  }
 
   UI.register('search', function (root) {
     var wrap = h('div', 'search-wrap');
@@ -214,17 +271,21 @@
 
     var qEl = $('.sq', field),
       timer = null,
-      seq = 0;
+      seq = 0,
+      hasResults = false,
+      shownResults = null;
 
-    function set(v) {
+    function set(v, now) {
       lastQuery = v;
       qEl.textContent = v || '';
       field.classList.toggle('empty', !v);
       clearTimeout(timer);
 
+      if (now) return run(v);
+
       timer = setTimeout(function () {
         run(v);
-      }, 450);
+      }, 250);
     }
 
     var kb = Keyboard.create({ value: lastQuery, onChange: set });
@@ -237,8 +298,63 @@
       if (UI.current() === 'search' && !Focus.inLayer() && kb.typeKey(e)) e.preventDefault();
     };
 
+    function openRecent(it) {
+      remember(it);
+      if (it.kind) UI.open(it);
+      else Playback.play([it], 0, trackCtx('Search'));
+    }
+
+    function recentRow() {
+      var list = recentSearches();
+
+      if (!list.length) return;
+
+      var head = h('div', 'recent-head', '<h2 class="rh">Recent searches</h2>'),
+        clear = h('button', 'chip small f', 'Clear');
+
+      clear.onclick = function () {
+        Store.set('recentSearch', []);
+        browse();
+        Focus.first(right);
+      };
+
+      head.appendChild(clear);
+      right.appendChild(head);
+
+      var row = h('div', 'recent-chips');
+
+      list.forEach(function (it) {
+        var art = it.kind === 'artist' ? it.avatar : it.cover || it.album_cover_url,
+          b = h(
+            'button',
+            'rchip f',
+            '<span class="rc-art' +
+              (it.kind === 'artist' ? ' round' : '') +
+              '"' +
+              UI.bg(art) +
+              '></span><span class="rc-name">' +
+              esc(it.name) +
+              '</span>'
+          );
+
+        b.onclick = function () {
+          openRecent(it);
+        };
+
+        row.appendChild(b);
+      });
+
+      right.appendChild(row);
+      UI.lazy(row);
+    }
+
     function browse() {
-      right.innerHTML = '<h2 class="rh">Browse all</h2>';
+      hasResults = false;
+      shownResults = null;
+      right.classList.remove('stale');
+      right.innerHTML = '';
+      recentRow();
+      right.appendChild(h('h2', 'rh', 'Browse all'));
 
       var g = h('div', 'genres');
 
@@ -256,6 +372,18 @@
         '#0d73ec'
       ];
 
+      if (sp()) {
+        var pod = h('button', 'genre f', '<span>Podcasts</span>');
+
+        pod.style.backgroundColor = '#27856a';
+
+        pod.onclick = function () {
+          UI.go('podcasts');
+        };
+
+        g.appendChild(pod);
+      }
+
       CFG.genres.forEach(function (name, i) {
         var b = h('button', 'genre f', '<span>' + esc(name) + '</span>');
 
@@ -269,114 +397,210 @@
       });
     }
 
+    function topResult(r, v) {
+      var q = v.toLowerCase().trim(),
+        artist = r.artists[0],
+        show = r.shows[0];
+
+      if (artist && artist.name.toLowerCase() === q) return artist;
+      if (show && show.name.toLowerCase() === q) return show;
+      if (artist && !r.tracks[0]) return artist;
+      return r.tracks[0] || r.albums[0] || show;
+    }
+
+    function kindLabel(it) {
+      if (it.kind === 'artist') return 'Artist';
+      if (it.kind === 'album') return 'Album';
+      if (it.kind === 'show') return 'Podcast';
+      return 'Song';
+    }
+
+    function render(r, v) {
+      right.classList.remove('stale');
+      if (r === shownResults) return;
+      shownResults = r;
+      right.innerHTML = '';
+
+      var nothing =
+        !r.tracks.length &&
+        !r.artists.length &&
+        !r.albums.length &&
+        !r.playlists.length &&
+        !r.shows.length &&
+        !r.episodes.length;
+
+      if (nothing) {
+        hasResults = false;
+        shownResults = null;
+
+        right.appendChild(
+          h(
+            'p',
+            'dim pad',
+            'No results for “' + esc(v) + '”. Check the spelling, or try fewer words.'
+          )
+        );
+
+        return;
+      }
+
+      hasResults = true;
+
+      var lead = h('div', 'lead-row');
+
+      right.appendChild(lead);
+
+      var best = topResult(r, v);
+
+      if (best) {
+        var tb = h(
+          'button',
+          'top-result f',
+          '<div class="tr-art' +
+            (best.kind === 'artist' ? ' round' : '') +
+            '"' +
+            UI.bg(best.avatar || best.cover || best.album_cover_url) +
+            '></div><div class="tr-text"><div class="tr-name">' +
+            esc(best.name) +
+            '</div>' +
+            '<div class="tr-sub"><span class="chip-sm">' +
+            kindLabel(best) +
+            '</span> ' +
+            esc(
+              best.kind === 'artist'
+                ? ''
+                : best.artist_names
+                  ? best.artist_names.join(', ')
+                  : best.owner
+            ) +
+            '</div></div><div class="play-badge">' +
+            Icon('play', 28) +
+            '</div>'
+        );
+
+        tb.onclick = function () {
+          remember(best);
+          if (best.kind) UI.open(best);
+          else Playback.play(r.tracks, 0, trackCtx('Search: ' + v));
+        };
+
+        var lw = h('div', 'lead-left', '<h2>Top result</h2>');
+
+        lw.appendChild(tb);
+        lead.appendChild(lw);
+      }
+
+      if (r.tracks.length) {
+        var sw = h('div', 'lead-songs', '<h2>Songs</h2>');
+
+        lead.appendChild(sw);
+
+        UI.trackList(sw, r.tracks.slice(0, 4), {
+          compact: true,
+          onPick: function (i) {
+            remember(r.tracks[i]);
+            Playback.play(r.tracks, i, trackCtx('Search: ' + v));
+          }
+        });
+      }
+
+      var shelfOpts = { onOpen: remember };
+
+      if (r.artists.length) UI.shelf(right, 'Artists', r.artists, shelfOpts);
+      if (r.albums.length) UI.shelf(right, 'Albums', r.albums, shelfOpts);
+      if (r.playlists.length) UI.shelf(right, 'Playlists', r.playlists, shelfOpts);
+      if (r.shows.length) UI.shelf(right, 'Podcasts', r.shows, shelfOpts);
+
+      if (r.episodes.length) {
+        var eps = h('section', 'shelf', '<div class="shelf-head"><h2>Episodes</h2></div>');
+
+        right.appendChild(eps);
+
+        UI.trackList(eps, r.episodes.slice(0, 6), {
+          compact: true,
+          noLike: true,
+          albumCol: 'Released',
+          col: episodeInfo,
+          onPick: function (i) {
+            var ep = r.episodes[i];
+
+            remember(ep);
+            Playback.play([ep], 0, trackCtx('Search: ' + v));
+          }
+        });
+      }
+
+      if (r.tracks.length > 4) {
+        var more = h('section', 'shelf', '<div class="shelf-head"><h2>More songs</h2></div>');
+
+        right.appendChild(more);
+
+        UI.trackList(more, r.tracks.slice(4), {
+          compact: true,
+          onPick: function (i) {
+            remember(r.tracks[i + 4]);
+            Playback.play(r.tracks, i + 4, trackCtx('Search: ' + v));
+          }
+        });
+      }
+
+      UI.lazy(right);
+    }
+
     function run(v) {
       var my = ++seq;
 
       if (!v.trim()) return browse();
-      right.innerHTML = '<p class="dim pad">Searching for “' + esc(v) + '”…</p>';
 
-      Cat.search(v).then(
+      if (hasResults) right.classList.add('stale');
+      else right.innerHTML = '<p class="dim pad">Searching for “' + esc(v) + '”…</p>';
+
+      cachedSearch(v).then(
         function (r) {
           if (my !== seq) return;
-          right.innerHTML = '';
-
-          if (!r.tracks.length && !r.artists.length && !r.albums.length && !r.playlists.length) {
-            right.appendChild(
-              h(
-                'p',
-                'dim pad',
-                'No results for “' + esc(v) + '”. Check the spelling, or try fewer words.'
-              )
-            );
-
-            return;
-          }
-
-          var lead = h('div', 'lead-row');
-
-          right.appendChild(lead);
-
-          var best =
-            r.artists[0] &&
-            (r.artists[0].name.toLowerCase() === v.toLowerCase().trim() || !r.tracks[0])
-              ? r.artists[0]
-              : r.tracks[0] || r.albums[0];
-
-          if (best) {
-            var tb = h(
-              'button',
-              'top-result f',
-              '<div class="tr-art' +
-                (best.kind === 'artist' ? ' round' : '') +
-                '"' +
-                UI.bg(best.avatar || best.cover || best.album_cover_url) +
-                '></div><div class="tr-name">' +
-                esc(best.name) +
-                '</div>' +
-                '<div class="tr-sub"><span class="chip-sm">' +
-                (best.kind === 'artist' ? 'Artist' : best.kind === 'album' ? 'Album' : 'Song') +
-                '</span> ' +
-                esc(
-                  best.kind === 'artist'
-                    ? ''
-                    : best.artist_names
-                      ? best.artist_names.join(', ')
-                      : best.owner
-                ) +
-                '</div><div class="play-badge">' +
-                Icon('play', 28) +
-                '</div>'
-            );
-
-            tb.onclick = function () {
-              if (best.kind) UI.open(best);
-              else Playback.play(r.tracks, 0, trackCtx('Search: ' + v));
-            };
-
-            var lw = h('div', 'lead-left', '<h2>Top result</h2>');
-
-            lw.appendChild(tb);
-            lead.appendChild(lw);
-          }
-
-          if (r.tracks.length) {
-            var sw = h('div', 'lead-songs', '<h2>Songs</h2>');
-
-            lead.appendChild(sw);
-
-            UI.trackList(sw, r.tracks.slice(0, 4), {
-              compact: true,
-              onPick: function (i) {
-                Playback.play(r.tracks, i, trackCtx('Search: ' + v));
-              }
-            });
-          }
-
-          if (r.tracks.length > 4) {
-            var more = h('section', 'shelf', '<div class="shelf-head"><h2>More songs</h2></div>');
-
-            right.appendChild(more);
-
-            UI.trackList(more, r.tracks.slice(4), {
-              compact: true,
-              onPick: function (i) {
-                Playback.play(r.tracks, i + 4, trackCtx('Search: ' + v));
-              }
-            });
-          }
-
-          if (r.artists.length) UI.shelf(right, 'Artists', r.artists);
-          if (r.albums.length) UI.shelf(right, 'Albums', r.albums);
-          if (r.playlists.length) UI.shelf(right, 'Playlists', r.playlists);
-          UI.lazy(right);
+          render(r, v);
         },
         function (e) {
-          if (my === seq) right.innerHTML = '<p class="dim pad">' + esc(e.message) + '</p>';
+          if (my !== seq) return;
+          hasResults = false;
+          shownResults = null;
+          right.classList.remove('stale');
+          right.innerHTML = '<p class="dim pad">' + esc(e.message) + '</p>';
         }
       );
     }
 
-    set(lastQuery);
+    set(lastQuery, true);
+  });
+
+  var PODCAST_TOPICS = [
+    ['Popular podcasts', 'podcast'],
+    ['Comedy', 'comedy podcast'],
+    ['True crime', 'true crime'],
+    ['News', 'daily news'],
+    ['Technology', 'technology podcast'],
+    ['Health & fitness', 'health podcast'],
+    ['Business', 'business podcast'],
+    ['Sports', 'sports podcast'],
+    ['Learn something', 'history podcast']
+  ];
+
+  UI.register('podcasts', function (root) {
+    root.appendChild(h('h1', 'page-title', 'Podcasts'));
+
+    if (sp()) UI.shelf(root, 'Your podcasts', Cat.shows(), { over: 'Following' });
+
+    var chain = Promise.resolve();
+
+    // one at a time, avoids 429s
+    PODCAST_TOPICS.forEach(function (t) {
+      var p = chain.then(function () {
+        return Cat.searchShows(t[1], 10);
+      });
+
+      chain = p.catch(function () {});
+      UI.shelf(root, t[0], p);
+    });
   });
 
   UI.register('genre', function (root, name) {
@@ -442,14 +666,18 @@
 
     head.appendChild(nb);
 
+    var tabs = [
+      ['all', 'All'],
+      ['playlists', 'Playlists'],
+      ['albums', 'Albums'],
+      ['artists', 'Artists']
+    ];
+
+    if (sp()) tabs.push(['shows', 'Podcasts']);
+
     chips(
       root,
-      [
-        ['all', 'All'],
-        ['playlists', 'Playlists'],
-        ['albums', 'Albums'],
-        ['artists', 'Artists']
-      ],
+      tabs,
       tab,
       function (t) {
         UI.go('library', t, true);
@@ -467,7 +695,13 @@
 
         if (!items.length)
           return grid.appendChild(
-            h('p', 'dim pad', 'Nothing here yet. Save albums, follow artists or create a playlist.')
+            h(
+              'p',
+              'dim pad',
+              tab === 'shows'
+                ? 'No podcasts yet. Search for one and press Follow.'
+                : 'Nothing here yet. Save albums, follow artists or create a playlist.'
+            )
           );
 
         items.forEach(function (it) {
@@ -761,6 +995,140 @@
       function (e) {
         root.innerHTML = '';
         empty(root, 'Couldn’t open this', e.message, { label: 'Go back', onClick: UI.back });
+        Focus.first(root);
+      }
+    );
+  });
+
+  function resumeIndex(eps) {
+    var best = 0,
+      bestAt = 0;
+
+    eps.forEach(function (t, i) {
+      var p = Playback.episodePos(t);
+
+      if (!p.played && p.pos > 5000 && (p.at || 0) > bestAt) {
+        best = i;
+        bestAt = p.at || 1;
+      }
+    });
+
+    return best;
+  }
+
+  UI.register('show', function (root, id) {
+    root.appendChild(h('div', 'loading-head'));
+
+    Cat.show(id).then(
+      function (r) {
+        var s = r.item,
+          eps = r.episodes,
+          next = r.next,
+          ctx = { kind: 'show', id: s.id, uri: s.uri, name: s.name, cover: s.cover };
+
+        root.innerHTML = '';
+
+        var act = UI.pageHeader(root, {
+          over: 'Podcast',
+          title: s.name,
+          cover: s.cover_big || s.cover,
+          desc: s.description.slice(0, 180),
+          sub: '<b>' + esc(s.owner) + '</b>' + (s.count ? ' · ' + s.count + ' episodes' : '')
+        });
+
+        UI.actionBtn(
+          act,
+          'play',
+          '',
+          function () {
+            if (eps.length) Playback.play(eps, resumeIndex(eps), ctx);
+          },
+          'primary default'
+        );
+
+        var sv = UI.actionBtn(act, 'plus', 'Follow', function () {
+          Cat.toggleSaved(s).then(
+            function (on) {
+              paintSave(on);
+              UI.toast(on ? 'Saved to Your Library' : 'Removed from Your Library');
+              UI.buildLibrary();
+            },
+            function (e) {
+              UI.toast(e.message);
+            }
+          );
+        });
+
+        function paintSave(on) {
+          sv.innerHTML =
+            Icon(on ? 'check' : 'plus', 30) +
+            '<span>' +
+            (on ? 'Following' : 'Follow') +
+            '</span>';
+
+          sv.classList.toggle('on', on);
+        }
+
+        Cat.loadSavedFlags(s).then(paintSave);
+
+        var box = h('div', 'episodes');
+
+        root.appendChild(box);
+
+        function draw() {
+          box.innerHTML = '';
+
+          if (!eps.length) {
+            box.appendChild(h('p', 'dim pad', 'No episodes yet.'));
+            return;
+          }
+
+          UI.trackList(box, eps, {
+            noLike: true,
+            albumCol: 'Released',
+            col: episodeInfo,
+            onPick: function (i) {
+              Playback.play(eps, i, ctx);
+            }
+          });
+
+          if (next) {
+            var mb = h('button', 'pill f more-eps', 'More episodes');
+
+            mb.onclick = function () {
+              var from = eps.length;
+
+              mb.textContent = 'Loading…';
+
+              Cat.moreEpisodes(next, s).then(
+                function (m) {
+                  eps = eps.concat(m.episodes);
+                  next = m.next;
+                  draw();
+
+                  var rows = box.querySelectorAll('.tmain');
+
+                  Focus.set(rows[Math.min(from, rows.length - 1)]);
+                },
+                function (e) {
+                  mb.textContent = 'More episodes';
+                  UI.toast(e.message);
+                }
+              );
+            };
+
+            box.appendChild(mb);
+          }
+
+          UI.lazy(box);
+        }
+
+        draw();
+        Focus.first(root);
+      },
+      function (e) {
+        root.innerHTML = '';
+        empty(root, 'Couldn’t open this podcast', e.message, { label: 'Go back', onClick: UI.back });
         Focus.first(root);
       }
     );

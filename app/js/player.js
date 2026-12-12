@@ -64,6 +64,25 @@ var Playback = (function () {
 
     var aid = t.artists && t.artists[0] && t.artists[0].uri ? t.artists[0].uri.split(':')[2] : null;
 
+    if (t.type === 'episode' || /^spotify:episode:/.test(t.uri))
+      return {
+        uri: t.uri,
+        id: t.id,
+        name: t.name,
+        episode: true,
+        artist_names: [t.album ? t.album.name : ''],
+        artist_id: null,
+        show_id: t.album && t.album.uri ? t.album.uri.split(':')[2] : null,
+        show_name: t.album ? t.album.name : '',
+        album_name: t.album ? t.album.name : '',
+        album_id: null,
+        album_cover_url: big,
+        cover_big: big,
+        cover_small: small,
+        duration: t.duration_ms || 0,
+        src: { source: 'spotify' }
+      };
+
     return {
       uri: t.uri,
       id: t.id,
@@ -606,6 +625,53 @@ var Playback = (function () {
     var o = snapshot();
 
     if (o) Store.set('resume', o);
+    if (o && o.track.episode) saveEpisode(o.track, o.pos);
+  }
+
+  var epCache = null,
+    epProfile = null;
+
+  function episodes() {
+    if (!epCache || epProfile !== Store.profile()) {
+      epCache = Store.get('epPos', {});
+      epProfile = Store.profile();
+    }
+
+    return epCache;
+  }
+
+  function saveEpisode(t, pos) {
+    var all = episodes(),
+      d = t.duration || duration();
+
+    all[t.uri] = { p: pos, d: d, t: Date.now() };
+
+    var keys = Object.keys(all);
+
+    if (keys.length > 300) {
+      keys.sort(function (a, b) {
+        return all[a].t - all[b].t;
+      });
+
+      keys.slice(0, keys.length - 300).forEach(function (k) {
+        delete all[k];
+      });
+    }
+
+    Store.set('epPos', all);
+  }
+
+  function episodePos(t) {
+    var mine = episodes()[t.uri],
+      d = t.duration || (mine && mine.d) || 0;
+
+    if (mine) {
+      var done = d && mine.p > d - 30000;
+
+      return { pos: done ? 0 : mine.p, played: !!done, dur: d, at: mine.t };
+    }
+
+    return { pos: t.played ? 0 : t.resume_ms || 0, played: !!t.played, dur: d };
   }
 
   function saveSoon() {
@@ -750,6 +816,12 @@ var Playback = (function () {
         body = { uris: list.slice(from, from + 100).map(uri), offset: { position: i - from } };
       }
 
+      if (first.episode) {
+        var at = episodePos(first).pos;
+
+        if (at > 5000) body.position_ms = Math.round(at);
+      }
+
       return spPlay(body).then(function () {
         if (shuf && sp.device)
           return SpotifyApi.call('PUT', spDev('/me/player/shuffle?state=true')).catch(
@@ -825,6 +897,7 @@ var Playback = (function () {
     seek: seek,
     duration: duration,
     position: position,
+    episodePos: episodePos,
     initSpotify: spInit,
     spotify: function () {
       return { status: sp.status, error: sp.error, device: sp.device };

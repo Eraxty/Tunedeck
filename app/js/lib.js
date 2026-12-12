@@ -56,10 +56,17 @@ var Lib = (function () {
       return Promise.resolve(out);
     }
 
+    var shows = want('shows')
+      ? Cat.shows().catch(function () {
+          return [];
+        })
+      : [];
+
     return Promise.all([
       want('playlists') ? Cat.playlists() : [],
       want('albums') ? Cat.albums() : [],
-      want('artists') ? Cat.following() : []
+      want('artists') ? Cat.following() : [],
+      shows
     ]).then(function (r) {
       var out = want('playlists') ? [liked(null)] : [];
 
@@ -76,6 +83,11 @@ var Lib = (function () {
       r[2].forEach(function (a) {
         a.libSub = 'Artist';
         out.push(a);
+      });
+
+      r[3].forEach(function (x) {
+        x.libSub = 'Podcast · ' + x.owner;
+        out.push(x);
       });
 
       return out;

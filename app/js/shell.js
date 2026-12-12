@@ -31,9 +31,13 @@ var UI = (function () {
   }
 
   function fmt(ms) {
-    var s = Math.floor((ms || 0) / 1000);
+    var s = Math.floor((ms || 0) / 1000),
+      m = Math.floor(s / 60);
 
-    return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2);
+    var sec = ('0' + (s % 60)).slice(-2);
+
+    if (m < 60) return m + ':' + sec;
+    return Math.floor(m / 60) + ':' + ('0' + (m % 60)).slice(-2) + ':' + sec;
   }
 
   function ago(t) {
@@ -116,6 +120,7 @@ var UI = (function () {
       );
 
     if (it.kind === 'playlist') return 'Playlist · ' + it.owner;
+    if (it.kind === 'show') return 'Podcast · ' + it.owner;
     return it.artist_names ? it.artist_names.join(', ') : '';
   }
 
@@ -128,6 +133,8 @@ var UI = (function () {
 
     if (it.kind === 'album' || it.kind === 'playlist')
       return go('collection', { kind: it.kind, id: it.id });
+
+    if (it.kind === 'show') return go('show', it.id);
 
     if (it.kind === 'mine') return go(it.view, it.arg);
     Playback.play(list, i, ctx);
@@ -204,6 +211,7 @@ var UI = (function () {
       list.forEach(function (it, i) {
         row.appendChild(
           card(it, function () {
+            if (opts.onOpen) opts.onOpen(it);
             open(it, list, i, opts.ctx);
           })
         );
@@ -247,7 +255,10 @@ var UI = (function () {
 
     var list = h(
         'div',
-        'tracks' + (opts.compact ? ' compact' : '') + (noAlbum || opts.noAlbum ? ' no-al' : '')
+        'tracks' +
+          (opts.compact ? ' compact' : '') +
+          (noAlbum || opts.noAlbum ? ' no-al' : '') +
+          (opts.noLike ? ' no-like' : '')
       ),
       shown = 0,
       PAGE = 60;
@@ -767,12 +778,16 @@ var UI = (function () {
 
     var chips = $('.lchips', p);
 
-    [
+    var tabs = [
       ['all', 'All'],
       ['playlists', 'Playlists'],
       ['albums', 'Albums'],
       ['artists', 'Artists']
-    ].forEach(function (c) {
+    ];
+
+    if (SpotifyApi.linked()) tabs.push(['shows', 'Podcasts']);
+
+    tabs.forEach(function (c) {
       var b = h('button', 'chip small f' + (libFilter === c[0] ? ' on' : ''), c[1]);
 
       b.onclick = function () {
@@ -884,8 +899,95 @@ var UI = (function () {
 
     parent.appendChild(r);
     seekKeys($('.seekbar', r));
+    seekPointer($('.seekbar', r));
     return r;
   }
+
+  var seekDrag = null;
+
+  function seekRatio(bar, x) {
+    var box = $('.sbar', bar).getBoundingClientRect();
+
+    return Math.max(0, Math.min(1, (x - box.left) / box.width));
+  }
+
+  function seekHint(bar, x) {
+    var d = Playback.duration(),
+      hint = $('.shint', bar);
+
+    if (!d) return;
+    hint.textContent = fmt(seekRatio(bar, x) * d);
+    hint.style.left = x - bar.getBoundingClientRect().left + 'px';
+    bar.classList.add('pointing');
+  }
+
+  function seekHintOff(bar) {
+    var hint = $('.shint', bar);
+
+    hint.textContent = 'Left / right: 10s';
+    hint.style.left = '';
+    bar.classList.remove('pointing');
+  }
+
+  function seekPreview(bar, x) {
+    var fill = $('.sfill', bar);
+
+    fill.style.transform = 'scaleX(' + seekRatio(bar, x).toFixed(4) + ')';
+    seekHint(bar, x);
+  }
+
+  var moveBar = null,
+    moveX = 0,
+    moveFrame = 0;
+
+  function queueSeekMove(bar, x) {
+    moveBar = bar;
+    moveX = x;
+    if (moveFrame) return;
+
+    moveFrame = requestAnimationFrame(function () {
+      moveFrame = 0;
+      if (!moveBar) return;
+      if (seekDrag === moveBar) seekPreview(moveBar, moveX);
+      else seekHint(moveBar, moveX);
+    });
+  }
+
+  function seekPointer(bar) {
+    bar.addEventListener('mousedown', function (e) {
+      if (e.button !== 0 || !Playback.duration()) return;
+      seekDrag = bar;
+      $('.sfill', bar)._drag = true;
+      seekPreview(bar, e.clientX);
+      e.preventDefault();
+    });
+
+    bar.addEventListener('mousemove', function (e) {
+      if (!seekDrag) queueSeekMove(bar, e.clientX);
+    });
+
+    bar.addEventListener('mouseleave', function () {
+      if (seekDrag === bar) return;
+      if (moveBar === bar) moveBar = null;
+      seekHintOff(bar);
+    });
+  }
+
+  document.addEventListener('mousemove', function (e) {
+    if (seekDrag) queueSeekMove(seekDrag, e.clientX);
+  });
+
+  document.addEventListener('mouseup', function (e) {
+    if (!seekDrag) return;
+
+    var bar = seekDrag;
+
+    seekDrag = null;
+    moveBar = null;
+    $('.sfill', bar)._drag = false;
+    Playback.seek(seekRatio(bar, e.clientX) * Playback.duration());
+    if (!bar.contains(e.target)) seekHintOff(bar);
+  });
 
   function buildBar() {
     var b = els.bar;
@@ -1224,7 +1326,9 @@ var UI = (function () {
       '</button></div>' +
       '<button class="npv-card lyr-card f"><div class="card-head"><span>Lyrics</span><span class="card-act">Show</span></div><div class="lyr-mini"><p class="lm-msg">Looking for lyrics…</p></div></button>' +
       '<div class="npv-card next-card"><div class="card-head"><span>Next in queue</span></div><div class="next-body"></div></div>' +
-      '<button class="npv-card about f"><div class="card-head"><span>About the artist</span></div><div class="about-body"><div class="about-name">' +
+      '<button class="npv-card about f"><div class="card-head"><span>' +
+      (t.episode ? 'About the show' : 'About the artist') +
+      '</span></div><div class="about-body"><div class="about-name">' +
       esc(t.artist_names[0]) +
       '</div></div></button>' +
       '</div></div>';
@@ -1250,7 +1354,8 @@ var UI = (function () {
     };
 
     $('.about', p).onclick = function () {
-      if (t.artist_id) go('artist', t.artist_id);
+      if (t.show_id) go('show', t.show_id);
+      else if (t.artist_id) go('artist', t.artist_id);
     };
 
     syncLikeIcons();
@@ -1318,6 +1423,13 @@ var UI = (function () {
     if (els.player) renderPlayerLyrics();
     if (!t) return;
 
+    if (t.episode) {
+      lyr.result = { lines: [], synced: false, plain: '', episode: true };
+      renderMiniLyrics();
+      if (els.player) renderPlayerLyrics();
+      return;
+    }
+
     var o = t.orig;
 
     var meta = o
@@ -1353,9 +1465,11 @@ var UI = (function () {
         : r.synced
           ? '<div class="lm prev"></div><div class="lm cur">• • •</div><div class="lm nxt"></div>'
           : '<p class="lm-msg">' +
-            (r.plain
-              ? 'Lyrics aren’t synced for this song. Open to read them.'
-              : 'No lyrics found for this song.') +
+            (r.episode
+              ? 'Podcasts don’t have lyrics.'
+              : r.plain
+                ? 'Lyrics aren’t synced for this song. Open to read them.'
+                : 'No lyrics found for this song.') +
             '</p>';
 
     lyr.idx = -2;
@@ -1481,7 +1595,8 @@ var UI = (function () {
         var t = Playback.state.track;
 
         L.close();
-        if (t && t.artist_id) go('artist', t.artist_id);
+        if (t && t.show_id) go('show', t.show_id);
+        else if (t && t.artist_id) go('artist', t.artist_id);
       },
       '',
       34
@@ -1535,10 +1650,13 @@ var UI = (function () {
 
     if (!P) return;
 
-    var p = prefs();
+    var p = prefs(),
+      t = Playback.state.track,
+      ep = !!(t && t.episode);
 
+    P.classList.toggle('episode', ep);
     P.classList.toggle('no-cover', !p.cover);
-    P.classList.toggle('no-lyrics', !p.lyrics);
+    P.classList.toggle('no-lyrics', !p.lyrics || ep);
     P.classList.toggle('dark', p.dark);
     P.classList.toggle('no-info', !p.info);
     $('.t-info', P).classList.toggle('on', p.info);
@@ -1556,6 +1674,8 @@ var UI = (function () {
     setArt($('.pl-art', P), t.cover_big || t.album_cover_url);
     if (bgImg) paintBlur($('.pl-bg', P), bgImg);
     $('.pl-title', P).textContent = t.name;
+    P.classList.toggle('long-title', t.name.length > 36);
+    P.classList.toggle('xlong-title', t.name.length > 70);
     $('.pl-artist', P).textContent = t.artist_names.join(', ');
     setArt($('.pn-c', P), t.cover_small || t.album_cover_url);
     $('.pn-t', P).textContent = t.name;
@@ -1691,7 +1811,7 @@ var UI = (function () {
         for (i = 0; i < durs.length; i++) durs[i].textContent = fmt(d);
 
         for (i = 0; i < fills.length; i++)
-          fills[i].style.transform = 'scaleX(' + f.toFixed(4) + ')';
+          if (!fills[i]._drag) fills[i].style.transform = 'scaleX(' + f.toFixed(4) + ')';
       }
 
       lyricTick(p);

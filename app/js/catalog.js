@@ -93,6 +93,63 @@ var Cat = (function () {
     };
   }
 
+  function show(s) {
+    return {
+      kind: 'show',
+      id: s.id,
+      uri: s.uri,
+      name: s.name,
+      owner: s.publisher || '',
+      cover: imgs(s.images),
+      cover_big: imgs(s.images, true),
+      count: s.total_episodes || 0,
+      description: (s.description || '').replace(/<[^>]+>/g, '')
+    };
+  }
+
+  function episode(e, sh) {
+    if (!e || !e.uri) return null;
+
+    sh = e.show || sh || null;
+
+    var rp = e.resume_point || {};
+
+    return {
+      uri: e.uri,
+      id: e.id,
+      name: e.name,
+      episode: true,
+      artist_names: [sh ? sh.name : niceDate(e.release_date)],
+      show_id: sh ? sh.id : null,
+      show_name: sh ? sh.name : '',
+      album_name: '',
+      release: e.release_date || '',
+      date: niceDate(e.release_date),
+      album_cover_url: imgs(e.images),
+      cover_big: imgs(e.images, true),
+      cover_small: e.images && e.images.length ? e.images[e.images.length - 1].url : '',
+      duration: e.duration_ms || 0,
+      explicit: !!e.explicit,
+      resume_ms: rp.resume_position_ms || 0,
+      played: !!rp.fully_played,
+      src: { source: 'spotify' }
+    };
+  }
+
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  function niceDate(d) {
+    if (!d) return '';
+
+    var p = d.split('-');
+
+    if (p.length < 3) return p[0];
+
+    var s = MONTHS[Number(p[1]) - 1] + ' ' + Number(p[2]);
+
+    return Number(p[0]) === new Date().getFullYear() ? s : s + ', ' + p[0];
+  }
+
   function clean(list) {
     return list.filter(Boolean);
   }
@@ -186,7 +243,7 @@ var Cat = (function () {
   var cache = {},
     usedKept = {};
 
-  var KEEP = ['playlists', 'albums', 'following', 'topA', 'topT', 'recent'];
+  var KEEP = ['playlists', 'albums', 'following', 'shows', 'topA', 'topT', 'recent'];
 
   function memo(key, ms, fn) {
     var c = cache[key];
@@ -241,13 +298,20 @@ var Cat = (function () {
           Sources.searchArtists(q, 10),
           Sources.searchPlaylists(q, 12)
         ]).then(function (r) {
-          return { tracks: r[0], artists: r[1], albums: [], playlists: r[2] };
+          return {
+            tracks: r[0],
+            artists: r[1],
+            albums: [],
+            playlists: r[2],
+            shows: [],
+            episodes: []
+          };
         });
 
       var e = encodeURIComponent(q);
 
       return Promise.all([
-        SpotifyApi.get('/search?type=track,artist,album,playlist&limit=10&q=' + e),
+        SpotifyApi.get('/search?type=track,artist,album,playlist,show,episode&limit=10&q=' + e),
         SpotifyApi.get('/search?type=track&limit=10&offset=10&q=' + e).catch(function () {
           return {};
         })
@@ -275,8 +339,82 @@ var Cat = (function () {
             ((a.playlists && a.playlists.items) || []).map(function (x) {
               return x && playlist(x);
             })
+          ),
+          shows: clean(
+            ((a.shows && a.shows.items) || []).map(function (x) {
+              return x && show(x);
+            })
+          ),
+          episodes: clean(
+            ((a.episodes && a.episodes.items) || []).map(function (x) {
+              return episode(x);
+            })
           )
         };
+      });
+    },
+
+    show: function (id) {
+      return SpotifyApi.get('/shows/' + id).then(function (s) {
+        var sh = show(s),
+          page = s.episodes || {};
+
+        return {
+          item: sh,
+          episodes: clean(
+            (page.items || []).map(function (x) {
+              return episode(x, s);
+            })
+          ),
+          next: page.next || null
+        };
+      });
+    },
+
+    moreEpisodes: function (url, item) {
+      return SpotifyApi.get(url).then(function (page) {
+        return {
+          episodes: clean(
+            (page.items || []).map(function (x) {
+              return episode(x, item);
+            })
+          ),
+          next: page.next || null
+        };
+      });
+    },
+
+    searchShows: function (q, n) {
+      return memo('showSearch:' + q, 3600000, function () {
+        var kept = Store.get('showSearch', {}),
+          hit = kept[q];
+
+        if (hit && Date.now() - hit.t < 86400000) return Promise.resolve(hit.v);
+
+        return SpotifyApi.get(
+          '/search?type=show&limit=' + Math.min(n || 10, 10) + '&q=' + encodeURIComponent(q)
+        ).then(function (r) {
+          var list = clean(
+            ((r.shows && r.shows.items) || []).map(function (x) {
+              return x && show(x);
+            })
+          );
+
+          kept = Store.get('showSearch', {});
+          kept[q] = { t: Date.now(), v: list };
+          Store.set('showSearch', kept);
+          return list;
+        });
+      });
+    },
+
+    shows: function () {
+      if (!isSp()) return Promise.resolve([]);
+
+      return memo('shows', 600000, function () {
+        return spAll('/me/shows?limit=50', 200, function (i) {
+          return i.show && show(i.show);
+        });
       });
     },
 
@@ -549,6 +687,7 @@ var Cat = (function () {
       forget('albums');
       forget('following');
       forget('playlists');
+      forget('shows');
 
       return SpotifyApi.call(
         on ? 'PUT' : 'DELETE',
