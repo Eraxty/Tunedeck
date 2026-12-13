@@ -4,6 +4,24 @@
     <meta charset="utf-8" />
     <title>TuneDeck</title>
     <meta name="viewport" content="width=1920, height=1080" />
+    <link rel="preconnect" href="https://i.scdn.co" />
+    <link rel="preconnect" href="https://api.spotify.com" crossorigin />
+    <link rel="preconnect" href="https://accounts.spotify.com" crossorigin />
+    <link rel="preconnect" href="https://sdk.scdn.co" />
+    <script>
+      (function () {
+        try {
+          var urls = JSON.parse(localStorage.getItem('g:homeArt') || '[]');
+
+          window.warmArt = urls.map(function (url) {
+            var img = new Image();
+
+            img.src = url;
+            return img;
+          });
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preload" href="fonts/figtree-400.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="fonts/figtree-600.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="fonts/figtree-700.woff2" as="font" type="font/woff2" crossorigin />

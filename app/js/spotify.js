@@ -241,8 +241,23 @@ var SpotifyApi = (function () {
     return pendingRefresh;
   }
 
+  var EARLY = 5 * 60 * 1000;
+
+  function refreshEarly() {
+    if (access && exp - Date.now() < EARLY) refresh().catch(function () {});
+  }
+
+  setInterval(refreshEarly, 60000);
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) refreshEarly();
+  });
+
   function token() {
-    return access && Date.now() < exp ? Promise.resolve(access) : refresh();
+    if (!access || Date.now() >= exp) return refresh();
+
+    refreshEarly();
+    return Promise.resolve(access);
   }
 
   function wait(ms) {

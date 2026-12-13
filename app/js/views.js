@@ -55,6 +55,18 @@
     return { name: name };
   }
 
+  function rememberArt(items) {
+    var urls = [];
+
+    items.forEach(function (it) {
+      var url = it && (it.avatar || it.cover || it.album_cover_url || it.art);
+
+      if (url && urls.indexOf(url) < 0) urls.push(url);
+    });
+
+    Store.gset('homeArt', urls);
+  }
+
   UI.register('home', function (root, filter) {
     filter = filter || 'all';
 
@@ -102,11 +114,12 @@
     if (sp()) {
       var recent = Cat.recent();
 
-      recent
+      Promise.all([recent, Cat.playlists()])
         .then(function (r) {
-          return Cat.playlists().then(function (pls) {
-            fillTiles([Lib.liked()].concat(r, pls));
-          });
+          var list = [Lib.liked()].concat(r[0], r[1]);
+
+          fillTiles(list);
+          rememberArt(list.slice(0, 8).concat(r[0].slice(0, 8)));
         })
         .catch(function (e) {
           fillTiles([Lib.liked()]);

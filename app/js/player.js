@@ -904,13 +904,14 @@ var Playback = (function () {
       body = { uris: o.uris, offset: { position: o.uris.indexOf(t.uri) }, position_ms: pos };
     else body = { uris: [t.uri], position_ms: pos };
 
-    return spInit()
-      .then(function () {
-        return SpotifyApi.get('/me/player').catch(function () {
-          return null;
-        });
-      })
-      .then(function (now) {
+    var current = SpotifyApi.get('/me/player').catch(function () {
+      return null;
+    });
+
+    return Promise.all([spInit(), current])
+      .then(function (r) {
+        var now = r[1];
+
         if (now && now.is_playing && now.device && now.device.id !== sp.device)
           return SpotifyApi.call('PUT', '/me/player', { device_ids: [sp.device], play: true });
 

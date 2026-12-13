@@ -260,6 +260,20 @@ function unzip(buf, want, cap, cb) {
   })(0);
 }
 
+var fileCache = {};
+
+function readCached(file) {
+  if (!(file in fileCache)) {
+    try {
+      fileCache[file] = fs.readFileSync(file);
+    } catch (e) {
+      fileCache[file] = null;
+    }
+  }
+
+  return fileCache[file];
+}
+
 function wanted(name) {
   var b = path.basename(name);
 
@@ -271,7 +285,8 @@ function Session(opts) {
   this.code = randomCode(8);
   this.ip = opts.ip || lanIp();
   this.login = null;
-  this.imports = [];
+  this.imports = {};
+  this.importBytes = 0;
   this.uploading = false;
   this.bad = 0;
   this.servers = [];
@@ -356,7 +371,8 @@ Session.prototype.stop = function () {
   });
 
   this.servers = [];
-  this.imports = [];
+  this.imports = {};
+  this.importBytes = 0;
   this.login = null;
 };
 
@@ -390,15 +406,15 @@ Session.prototype.phone = function (req, res) {
 
   if (p === '' && req.method === 'GET') {
     this.emit({ event: 'phone', step: 'opened' });
-    return send(res, 200, fs.readFileSync(this.opts.phoneHtml), 'text/html; charset=utf-8');
+    return send(res, 200, readCached(this.opts.phoneHtml), 'text/html; charset=utf-8');
   }
 
   if (/^img\/[a-z]+\.jpg$/.test(p) && req.method === 'GET') {
-    var file = path.join(path.dirname(this.opts.phoneHtml), p);
+    var img = readCached(path.join(path.dirname(this.opts.phoneHtml), p));
 
-    if (!fs.existsSync(file)) return send(res, 404, { error: 'not found' });
+    if (!img) return send(res, 404, { error: 'not found' });
 
-    return send(res, 200, fs.readFileSync(file), 'image/jpeg');
+    return send(res, 200, img, 'image/jpeg');
   }
 
   if (p === 'api/info') return send(res, 200, { callback: this.info().callback });
@@ -466,9 +482,7 @@ Session.prototype.upload = function (req, res, name) {
     return send(res, 429, { error: 'Another upload is still being read. Try again in a moment.' });
   }
 
-  var waiting = this.imports.reduce(function (a, i) {
-    return a + i.size;
-  }, 0);
+  var waiting = this.importBytes;
 
   if (waiting >= MAX_EXTRACTED) {
     req.resume();
@@ -513,7 +527,8 @@ Session.prototype.upload = function (req, res, name) {
         size: json.length
       };
 
-      self.imports.push(item);
+      self.imports[item.id] = item;
+      self.importBytes += item.size;
       self.emit({ event: 'import', id: item.id, from: name, files: names.length, size: item.size });
       send(res, 200, { ok: true, files: names.length });
     }
@@ -591,9 +606,7 @@ Session.prototype.setLogin = function (l) {
 var PIECE = 256 * 1024;
 
 Session.prototype.importPiece = function (id, offset) {
-  var it = this.imports.filter(function (i) {
-    return i.id === id;
-  })[0];
+  var it = this.imports.hasOwnProperty(id) ? this.imports[id] : null;
 
   if (!it) return null;
   offset = Math.max(0, offset | 0);
@@ -608,13 +621,18 @@ Session.prototype.importPiece = function (id, offset) {
 };
 
 Session.prototype.importDone = function (id) {
-  this.imports = this.imports.filter(function (i) {
-    return i.id !== id;
-  });
+  if (!this.imports.hasOwnProperty(id)) return;
+
+  this.importBytes -= this.imports[id].size;
+  delete this.imports[id];
 };
 
 Session.prototype.pending = function () {
-  return this.imports.map(function (i) {
+  var imports = this.imports;
+
+  return Object.keys(imports).map(function (id) {
+    var i = imports[id];
+
     return { event: 'import', id: i.id, from: i.from, size: i.size };
   });
 };

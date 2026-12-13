@@ -12,6 +12,7 @@ var MAX_SESSION = 30 * 60 * 1000;
 var session = null,
   starting = [],
   subs = {},
+  subCount = 0,
   keepAlive = null,
   timer = null;
 
@@ -64,6 +65,7 @@ function endSession(reason) {
   var left = subs;
 
   subs = {};
+  subCount = 0;
 
   Object.keys(left).forEach(function (k) {
     try {
@@ -99,7 +101,7 @@ function ensureSession(cb) {
     starting = [];
 
     if (err) {
-      if (!Object.keys(subs).length) release();
+      if (!subCount) release();
 
       return waiting.forEach(function (f) {
         f(err);
@@ -127,6 +129,7 @@ service.register(
 
     ensureSession(function (err, s) {
       if (err) return refuse(m, err.message);
+      if (!subs.hasOwnProperty(m.uniqueToken)) subCount++;
       subs[m.uniqueToken] = m;
 
       var info = s.info();
@@ -146,8 +149,12 @@ service.register(
     });
   },
   function (m) {
-    delete subs[m.uniqueToken];
-    if (!Object.keys(subs).length) endSession('');
+    if (subs.hasOwnProperty(m.uniqueToken)) {
+      delete subs[m.uniqueToken];
+      subCount--;
+    }
+
+    if (!subCount) endSession('');
   }
 );
 
