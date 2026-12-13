@@ -285,6 +285,195 @@ var Cat = (function () {
     Store.set('cat:' + key, null);
   }
 
+  function fetchCollection(kind, id) {
+    if (kind === 'album')
+      return SpotifyApi.get('/albums/' + id).then(function (a) {
+        var al = album(a),
+          list = clean(
+            ((a.tracks && a.tracks.items) || []).map(function (t) {
+              return track(t, a);
+            })
+          );
+
+        var next = a.tracks && a.tracks.next;
+
+        if (!next) return { item: al, tracks: list };
+
+        return SpotifyApi.getAll(next, 500).then(function (rest) {
+          return {
+            item: al,
+            tracks: list.concat(
+              clean(
+                rest.map(function (t) {
+                  return track(t, a);
+                })
+              )
+            )
+          };
+        });
+      });
+
+    var MIXNOTE =
+      'Spotify doesn’t let apps list the songs of its own mixes and playlists. Press Play to listen to it.';
+
+    return SpotifyApi.get('/playlists/' + id).then(
+      function (p) {
+        var pl = playlist(p),
+          snap = p.snapshot_id || null,
+          items = p.items || p.tracks;
+
+        if (!items || !items.items)
+          return {
+            item: pl,
+            tracks: null,
+            note:
+              pl.owner === 'Spotify'
+                ? MIXNOTE
+                : 'Spotify only lets apps list the songs of playlists you own. Press Play to listen to it.'
+          };
+
+        var list = clean(
+          items.items.map(function (i) {
+            return track(i.item || i.track);
+          })
+        );
+
+        if (!items.next) return { item: pl, tracks: list, snap: snap };
+
+        return SpotifyApi.getAll(items.next, 1000).then(function (rest) {
+          return {
+            item: pl,
+            snap: snap,
+            tracks: list.concat(
+              clean(
+                rest.map(function (i) {
+                  return track(i.item || i.track);
+                })
+              )
+            )
+          };
+        });
+      },
+      function (e) {
+        if (e.code !== 404 && e.code !== 403) throw e;
+
+        return mix(id).then(function (m) {
+          return { item: m, tracks: null, note: MIXNOTE };
+        });
+      }
+    );
+  }
+
+  var COL_MAX = 15,
+    COL_BYTES = 1500000,
+    COL_CHECK = 60000,
+    ALBUM_KEEP = 7 * 864e5,
+    colMem = {},
+    colLoading = {},
+    prefetching = false;
+
+  function colKey(kind, id) {
+    return kind + ':' + id;
+  }
+
+  function colIndex() {
+    return Store.get('colIndex', []) || [];
+  }
+
+  function keepCollection(key, entry) {
+    var size = JSON.stringify(entry).length,
+      used = 0,
+      kept = [];
+
+    // big playlists stay in memory only, localStorage is small
+    if (size <= COL_BYTES / 3 && Store.set('col:' + key, entry)) {
+      kept.push([key, size]);
+      used = size;
+    } else Store.set('col:' + key, null);
+
+    colIndex().forEach(function (x) {
+      if (x[0] === key) return;
+
+      if (kept.length < COL_MAX && used + x[1] <= COL_BYTES) {
+        kept.push(x);
+        used += x[1];
+      } else Store.set('col:' + x[0], null);
+    });
+
+    Store.set('colIndex', kept);
+
+    var keys = kept.map(function (x) {
+      return x[0];
+    });
+
+    Object.keys(colMem).forEach(function (k) {
+      if (keys.indexOf(k) < 0) delete colMem[k];
+    });
+
+    colMem[key] = entry;
+  }
+
+  function storedCollection(key) {
+    if (colMem[key]) return colMem[key];
+
+    var entry = Store.get('col:' + key, null);
+
+    if (entry && entry.v) {
+      colMem[key] = entry;
+      return entry;
+    }
+
+    return null;
+  }
+
+  function loadCollection(kind, id) {
+    var key = colKey(kind, id);
+
+    if (colLoading[key]) return colLoading[key];
+
+    colLoading[key] = fetchCollection(kind, id).then(
+      function (v) {
+        var now = Date.now();
+
+        delete colLoading[key];
+        keepCollection(key, { t: now, checked: now, snap: v.snap || null, v: v });
+        return v;
+      },
+      function (e) {
+        delete colLoading[key];
+        throw e;
+      }
+    );
+
+    return colLoading[key];
+  }
+
+  function revalidate(kind, id, entry, onFresh) {
+    var now = Date.now();
+
+    if (now - (entry.checked || 0) < COL_CHECK) return;
+    if (kind === 'album' && now - entry.t < ALBUM_KEEP) return;
+
+    entry.checked = now;
+
+    var changed =
+      kind === 'playlist' && entry.snap
+        ? SpotifyApi.get('/playlists/' + id + '?fields=snapshot_id').then(function (j) {
+            return !j || j.snapshot_id !== entry.snap;
+          })
+        : Promise.resolve(true);
+
+    changed
+      .then(function (yes) {
+        if (!yes) return;
+
+        return loadCollection(kind, id).then(function (v) {
+          if (onFresh && JSON.stringify(v) !== JSON.stringify(entry.v)) onFresh(v);
+        });
+      })
+      .catch(function () {});
+  }
+
   return {
     provider: function () {
       return isSp() ? 'spotify' : 'audius';
@@ -418,7 +607,7 @@ var Cat = (function () {
       });
     },
 
-    collection: function (kind, id) {
+    collection: function (kind, id, onFresh) {
       if (!isSp())
         return Promise.all([Sources.collection(id), Sources.collectionTracks(id)]).then(
           function (r) {
@@ -426,80 +615,29 @@ var Cat = (function () {
           }
         );
 
-      if (kind === 'album')
-        return SpotifyApi.get('/albums/' + id).then(function (a) {
-          var al = album(a),
-            list = clean(
-              ((a.tracks && a.tracks.items) || []).map(function (t) {
-                return track(t, a);
-              })
-            );
+      var entry = storedCollection(colKey(kind, id));
 
-          var next = a.tracks && a.tracks.next;
+      if (!entry) return loadCollection(kind, id);
 
-          if (!next) return { item: al, tracks: list };
+      revalidate(kind, id, entry, onFresh);
+      return Promise.resolve(entry.v);
+    },
+    prefetch: function (kind, id) {
+      if (!isSp() || prefetching || storedCollection(colKey(kind, id))) return;
 
-          return SpotifyApi.getAll(next, 500).then(function (rest) {
-            return {
-              item: al,
-              tracks: list.concat(
-                clean(
-                  rest.map(function (t) {
-                    return track(t, a);
-                  })
-                )
-              )
-            };
-          });
-        });
+      prefetching = true;
 
-      var MIXNOTE =
-        'Spotify doesn’t let apps list the songs of its own mixes and playlists. Press Play to listen to it.';
+      function done() {
+        prefetching = false;
+      }
 
-      return SpotifyApi.get('/playlists/' + id).then(
-        function (p) {
-          var pl = playlist(p),
-            items = p.items || p.tracks;
+      loadCollection(kind, id).then(done, done);
+    },
+    forgetCollection: function (kind, id) {
+      var key = colKey(kind, id);
 
-          if (!items || !items.items)
-            return {
-              item: pl,
-              tracks: null,
-              note:
-                pl.owner === 'Spotify'
-                  ? MIXNOTE
-                  : 'Spotify only lets apps list the songs of playlists you own. Press Play to listen to it.'
-            };
-
-          var list = clean(
-            items.items.map(function (i) {
-              return track(i.item || i.track);
-            })
-          );
-
-          if (!items.next) return { item: pl, tracks: list };
-
-          return SpotifyApi.getAll(items.next, 1000).then(function (rest) {
-            return {
-              item: pl,
-              tracks: list.concat(
-                clean(
-                  rest.map(function (i) {
-                    return track(i.item || i.track);
-                  })
-                )
-              )
-            };
-          });
-        },
-        function (e) {
-          if (e.code !== 404 && e.code !== 403) throw e;
-
-          return mix(id).then(function (m) {
-            return { item: m, tracks: null, note: MIXNOTE };
-          });
-        }
-      );
+      delete colMem[key];
+      Store.set('col:' + key, null);
     },
 
     artist: function (id) {
@@ -879,6 +1017,13 @@ var Cat = (function () {
     },
     clear: function () {
       KEEP.forEach(forget);
+
+      colIndex().forEach(function (x) {
+        Store.set('col:' + x[0], null);
+      });
+
+      Store.set('colIndex', []);
+      colMem = {};
       cache = {};
       likedLoaded = null;
       likedSet = {};

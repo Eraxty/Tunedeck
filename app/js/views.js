@@ -918,93 +918,116 @@
   UI.register('collection', function (root, arg) {
     root.appendChild(h('div', 'loading-head'));
 
-    Cat.collection(arg.kind, arg.id).then(
-      function (r) {
-        var c = r.item,
-          tracks = r.tracks,
-          ctx = { kind: c.kind, id: c.id, uri: c.uri, name: c.name, cover: c.cover };
+    function focusIndex() {
+      var cur = Focus.current;
 
-        root.innerHTML = '';
+      if (!cur || !root.contains(cur)) return -1;
+      return [].indexOf.call(root.querySelectorAll('.f'), cur);
+    }
 
-        var total = (tracks || []).reduce(function (a, t) {
-          return a + t.duration;
-        }, 0);
+    function refresh(r) {
+      if (!document.body.contains(root)) return;
 
-        var n = tracks ? tracks.length : c.count,
-          sub =
-            '<b>' +
-            esc(c.owner) +
-            '</b>' +
-            (c.year ? ' · ' + c.year : '') +
-            (n ? ' · ' + n + ' songs' : '') +
-            (total ? ' · ' + Math.round(total / 60000) + ' min' : '');
+      var at = focusIndex();
 
-        var act = UI.pageHeader(root, {
-          over: c.kind === 'album' ? (c.type === 'single' ? 'Single' : 'Album') : 'Playlist',
-          title: c.name,
-          cover: c.cover_big || c.cover,
-          desc: (c.description || '').slice(0, 180),
-          sub: sub
-        });
+      render(r, true);
+      if (at < 0) return;
 
-        UI.actionBtn(
-          act,
-          'play',
-          '',
-          function () {
-            if (tracks && tracks.length) Playback.play(tracks, null, ctx);
-            else if (c.uri) Playback.playContext(ctx);
+      var el = root.querySelectorAll('.f')[at];
+
+      if (el) Focus.set(el);
+      else Focus.first(root);
+    }
+
+    function render(r, again) {
+      var c = r.item,
+        tracks = r.tracks,
+        ctx = { kind: c.kind, id: c.id, uri: c.uri, name: c.name, cover: c.cover };
+
+      root.innerHTML = '';
+
+      var total = (tracks || []).reduce(function (a, t) {
+        return a + t.duration;
+      }, 0);
+
+      var n = tracks ? tracks.length : c.count,
+        sub =
+          '<b>' +
+          esc(c.owner) +
+          '</b>' +
+          (c.year ? ' · ' + c.year : '') +
+          (n ? ' · ' + n + ' songs' : '') +
+          (total ? ' · ' + Math.round(total / 60000) + ' min' : '');
+
+      var act = UI.pageHeader(root, {
+        over: c.kind === 'album' ? (c.type === 'single' ? 'Single' : 'Album') : 'Playlist',
+        title: c.name,
+        cover: c.cover_big || c.cover,
+        desc: (c.description || '').slice(0, 180),
+        sub: sub
+      });
+
+      UI.actionBtn(
+        act,
+        'play',
+        '',
+        function () {
+          if (tracks && tracks.length) Playback.play(tracks, null, ctx);
+          else if (c.uri) Playback.playContext(ctx);
+        },
+        'primary default'
+      );
+
+      UI.shuffleBtn(act);
+
+      var sv = UI.actionBtn(act, 'plus', 'Save', function () {
+        Cat.toggleSaved(c).then(
+          function (on) {
+            paintSave(on);
+            UI.toast(on ? 'Saved to Your Library' : 'Removed from Your Library');
+            UI.buildLibrary();
           },
-          'primary default'
+          function (e) {
+            UI.toast(e.message);
+          }
         );
+      });
 
-        UI.shuffleBtn(act);
+      function paintSave(on) {
+        sv.innerHTML =
+          Icon(on ? 'check' : 'plus', 30) + '<span>' + (on ? 'Saved' : 'Save') + '</span>';
 
-        var sv = UI.actionBtn(act, 'plus', 'Save', function () {
-          Cat.toggleSaved(c).then(
-            function (on) {
-              paintSave(on);
-              UI.toast(on ? 'Saved to Your Library' : 'Removed from Your Library');
-              UI.buildLibrary();
-            },
-            function (e) {
-              UI.toast(e.message);
-            }
-          );
+        sv.classList.toggle('on', on);
+      }
+
+      Cat.loadSavedFlags(c).then(paintSave);
+
+      if (c.owner_id)
+        UI.actionBtn(act, 'user', c.owner, function () {
+          UI.go('artist', c.owner_id);
         });
 
-        function paintSave(on) {
-          sv.innerHTML =
-            Icon(on ? 'check' : 'plus', 30) + '<span>' + (on ? 'Saved' : 'Save') + '</span>';
+      if (!tracks) {
+        empty(
+          root,
+          c.mix ? 'Made for you by Spotify' : 'Songs aren’t listed for this playlist',
+          r.note || ''
+        );
+      } else
+        UI.trackList(root, tracks, {
+          onPick: function (i) {
+            Playback.play(tracks, i, ctx);
+          },
+          noCover: c.kind === 'album',
+          noAlbum: c.kind === 'album'
+        });
 
-          sv.classList.toggle('on', on);
-        }
+      UI.lazy(root);
+      if (!again) Focus.first(root);
+    }
 
-        Cat.loadSavedFlags(c).then(paintSave);
-
-        if (c.owner_id)
-          UI.actionBtn(act, 'user', c.owner, function () {
-            UI.go('artist', c.owner_id);
-          });
-
-        if (!tracks) {
-          empty(
-            root,
-            c.mix ? 'Made for you by Spotify' : 'Songs aren’t listed for this playlist',
-            r.note || ''
-          );
-        } else
-          UI.trackList(root, tracks, {
-            onPick: function (i) {
-              Playback.play(tracks, i, ctx);
-            },
-            noCover: c.kind === 'album',
-            noAlbum: c.kind === 'album'
-          });
-
-        UI.lazy(root);
-        Focus.first(root);
-      },
+    Cat.collection(arg.kind, arg.id, refresh).then(
+      render,
       function (e) {
         root.innerHTML = '';
         empty(root, 'Couldn’t open this', e.message, { label: 'Go back', onClick: UI.back });

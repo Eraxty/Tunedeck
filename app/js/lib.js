@@ -145,7 +145,12 @@ var Lib = (function () {
     if (t.src.source !== 'spotify')
       return Promise.reject(new Error('Only Spotify songs can go in a Spotify playlist'));
 
-    return SpotifyApi.call('POST', '/playlists/' + p.id + '/items', { uris: [t.uri] });
+    return SpotifyApi.call('POST', '/playlists/' + p.id + '/items', { uris: [t.uri] }).then(
+      function (r) {
+        Cat.forgetCollection('playlist', p.id);
+        return r;
+      }
+    );
   }
 
   return {

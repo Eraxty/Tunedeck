@@ -128,6 +128,29 @@ var UI = (function () {
     return it.kind === 'artist' ? it.avatar : it.cover || it.album_cover_url;
   }
 
+  function markCollection(el, it) {
+    if ((it.kind === 'album' || it.kind === 'playlist') && it.id)
+      el.setAttribute('data-col', it.kind + ':' + it.id);
+  }
+
+  var prefetchTimer = null;
+
+  function prefetchSoon(el) {
+    clearTimeout(prefetchTimer);
+
+    var col = el.getAttribute('data-col');
+
+    if (!col) return;
+
+    prefetchTimer = setTimeout(function () {
+      if (Focus.current !== el) return;
+
+      var parts = col.split(':');
+
+      Cat.prefetch(parts[0], parts[1]);
+    }, 600);
+  }
+
   function open(it, list, i, ctx) {
     if (it.kind === 'artist') return go('artist', it.id);
 
@@ -160,6 +183,7 @@ var UI = (function () {
       Icon('play', 28) +
       '</div>';
 
+    markCollection(c, it);
     c.onclick = onClick;
     return c;
   }
@@ -178,6 +202,7 @@ var UI = (function () {
       esc(it.name) +
       '</div>';
 
+    markCollection(t, it);
     t.onclick = onClick;
     return t;
   }
@@ -1862,6 +1887,7 @@ var UI = (function () {
       var l = el.closest('.tracks');
 
       if (l && l.more) l.more(el);
+      prefetchSoon(el);
     });
 
     Focus.on('scroll', function (p, nearEnd) {
