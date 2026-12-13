@@ -30,10 +30,6 @@
     return post.call(window, message, '*');
   };
 
-  function hardware(cap) {
-    return /HW_SECURE/.test(cap.robustness || '');
-  }
-
   function copy(obj) {
     var out = {};
 
@@ -44,40 +40,13 @@
     return out;
   }
 
-  function software(caps) {
-    return (caps || []).filter(function (cap) {
-      return !hardware(cap);
-    });
-  }
-
-  // strip the hardware robustness spotify asks for first.
-  // keep the video part: webos widevine refuses audio only configs with sessionTypes
-  function softwareOnly(configs) {
-    return configs
-      .filter(function (c) {
-        var video = c.videoCapabilities || [];
-
-        return !video.length || software(video).length;
-      })
-      .map(function (c) {
-        var out = copy(c);
-
-        out.audioCapabilities = software(c.audioCapabilities);
-        out.videoCapabilities = software(c.videoCapabilities);
-        return out;
-      })
-      .filter(function (c) {
-        return c.audioCapabilities.length;
-      });
-  }
-
   var request = navigator.requestMediaKeySystemAccess;
 
   if (request) {
     navigator.requestMediaKeySystemAccess = function (system, configs) {
       if (system !== 'com.widevine.alpha') return request.call(navigator, system, configs);
 
-      return request.call(navigator, system, softwareOnly(configs)).then(
+      return request.call(navigator, system, configs).then(
         function (access) {
           var conf = access.getConfiguration();
 
@@ -175,10 +144,33 @@
 
   var fetchOriginal = window.fetch;
 
+  // without AbortSignal.timeout (chrome < 103) spotify makes its own signal object,
+  // and chrome 66-102 fetch throws on it. hand fetch a real one instead
+  function realSignal(signal) {
+    if (!signal || !window.AbortController || signal instanceof AbortSignal) return signal;
+
+    var controller = new AbortController();
+
+    if (signal.aborted) controller.abort();
+    else {
+      signal.addEventListener('abort', function () {
+        controller.abort();
+      });
+    }
+
+    return controller.signal;
+  }
+
   if (fetchOriginal) {
-    window.fetch = function (input) {
+    window.fetch = function (input, options) {
       var url = typeof input === 'string' ? input : input && input.url;
-      var result = fetchOriginal.apply(window, arguments);
+
+      if (options && options.signal) {
+        options = copy(options);
+        options.signal = realSignal(options.signal);
+      }
+
+      var result = fetchOriginal.call(window, input, options);
 
       if (drmUrl(url)) {
         result.then(

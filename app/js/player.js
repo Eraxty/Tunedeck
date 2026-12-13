@@ -101,7 +101,7 @@ var Playback = (function () {
     };
   }
 
-  // issue #1: on some TVs spotify's own frame picks a drm setup that goes silent after ~9s
+  // issue #1: spotify's frame breaks its license fetch on chrome 66-102, see sdk-frame.js
   var FRAME_KEY = 'td:sdkFrame',
     REPLAY_KEY = 'td:sdkReplay',
     makeElement = document.createElement,
@@ -199,6 +199,10 @@ var Playback = (function () {
     }, 2500);
   }
 
+  function needsOwnFrame() {
+    return !!window.AbortController && !(window.AbortSignal && AbortSignal.timeout);
+  }
+
   function frameBroken() {
     if (!ownFrame) return;
 
@@ -212,12 +216,12 @@ var Playback = (function () {
 
     earlyErrors++;
 
-    if (!readKey(FRAME_KEY)) {
+    if (!ownFrame && !readKey(FRAME_KEY)) {
       switchFrame();
       return true;
     }
 
-    if (ownFrame && earlyErrors >= 2 && readKey(FRAME_KEY) === 'own') {
+    if (ownFrame && earlyErrors >= 2 && readKey(FRAME_KEY) !== 'tried') {
       Log.add('sdk frame', 'own frame failed too');
       writeKey(FRAME_KEY, 'tried');
 
@@ -326,7 +330,7 @@ var Playback = (function () {
 
       s.src = 'https://sdk.scdn.co/spotify-player.js';
 
-      if (readKey(FRAME_KEY) === 'own') useOwnFrame();
+      if (needsOwnFrame() || readKey(FRAME_KEY) === 'own') useOwnFrame();
 
       s.onerror = function () {
         document.createElement = makeElement;
