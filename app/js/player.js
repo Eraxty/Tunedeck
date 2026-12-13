@@ -101,6 +101,137 @@ var Playback = (function () {
     };
   }
 
+  // issue #1: on some TVs spotify's own frame picks a drm setup that goes silent after ~9s
+  var FRAME_KEY = 'td:sdkFrame',
+    REPLAY_KEY = 'td:sdkReplay',
+    makeElement = document.createElement,
+    ownFrame = false,
+    earlyErrors = 0;
+
+  // srcdoc keeps this page's origin, a file:// frame can get a unique one and lose drm
+  var FRAME_HTML =
+    '<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body>' +
+    '<script src="js/sdk-frame.js"></script>' +
+    '<script src="https://sdk.scdn.co/embedded/index.js"></script>' +
+    '</body></html>';
+
+  function readKey(key) {
+    try {
+      return localStorage.getItem(key) || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function writeKey(key, value) {
+    try {
+      if (value) localStorage.setItem(key, value);
+      else localStorage.removeItem(key);
+    } catch (e) {}
+  }
+
+  function useOwnFrame() {
+    ownFrame = true;
+
+    document.createElement = function (tag) {
+      var el = makeElement.apply(document, arguments);
+
+      if (String(tag).toLowerCase() !== 'iframe') return el;
+
+      var frameWindow = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow').get;
+
+      Object.defineProperty(el, 'src', {
+        configurable: true,
+        get: function () {
+          return el.getAttribute('src') || '';
+        },
+        set: function (url) {
+          if (/sdk\.scdn\.co\/embedded\//.test(url)) el.setAttribute('srcdoc', FRAME_HTML);
+          else el.setAttribute('src', url);
+        }
+      });
+
+      Object.defineProperty(el, 'allow', {
+        configurable: true,
+        get: function () {
+          return el.getAttribute('allow') || '';
+        },
+        set: function () {
+          el.setAttribute('allow', 'encrypted-media *; autoplay *');
+        }
+      });
+
+      // the sdk posts with spotify's origin as the target, which our frame doesn't have
+      Object.defineProperty(el, 'contentWindow', {
+        configurable: true,
+        get: function () {
+          return {
+            postMessage: function (message) {
+              frameWindow.call(el).postMessage(message, '*');
+            }
+          };
+        }
+      });
+
+      return el;
+    };
+  }
+
+  window.addEventListener('message', function (e) {
+    if (e.data && e.data.tunedeck === 'frame') Log.add('frame', e.data.line);
+  });
+
+  function switchFrame() {
+    Log.add('sdk frame', 'early error, switching to own frame');
+    writeKey(FRAME_KEY, 'own');
+    writeKey(REPLAY_KEY, '1');
+
+    emit('error', {
+      track: null,
+      message: 'Spotify’s audio stopped on this TV. Restarting TuneDeck to try another way…'
+    });
+
+    if (sp.player) sp.player.pause();
+    save();
+
+    setTimeout(function () {
+      location.reload();
+    }, 2500);
+  }
+
+  function frameBroken() {
+    if (!ownFrame) return;
+
+    Log.add('sdk frame', 'own frame never started');
+    writeKey(FRAME_KEY, 'tried');
+  }
+
+  // true when the error was handled here
+  function earlyError(played) {
+    if (played >= 5000) return false;
+
+    earlyErrors++;
+
+    if (!readKey(FRAME_KEY)) {
+      switchFrame();
+      return true;
+    }
+
+    if (ownFrame && earlyErrors >= 2 && readKey(FRAME_KEY) === 'own') {
+      Log.add('sdk frame', 'own frame failed too');
+      writeKey(FRAME_KEY, 'tried');
+
+      emit('error', {
+        track: state.track,
+        message: 'This TV couldn’t unlock Spotify’s audio. Please post Settings > About > Diagnostics on GitHub'
+      });
+
+      return true;
+    }
+
+    return false;
+  }
+
   function spInit() {
     if (sp.ready) return sp.ready;
     sp.status = 'loading';
@@ -108,6 +239,7 @@ var Playback = (function () {
 
     sp.ready = new Promise(function (resolve, reject) {
       var timer = setTimeout(function () {
+        frameBroken();
         fail('Spotify player didn’t start (timed out)');
       }, 25000);
 
@@ -122,7 +254,8 @@ var Playback = (function () {
       }
 
       window.onSpotifyWebPlaybackSDKReady = function () {
-        Log.add('sdk script ready');
+        document.createElement = makeElement;
+        Log.add('sdk script ready', ownFrame ? 'own frame' : '');
 
         var p = new window.Spotify.Player({
           name: CFG.deviceName,
@@ -152,6 +285,7 @@ var Playback = (function () {
         });
 
         p.addListener('initialization_error', function (e) {
+          frameBroken();
           fail('This TV’s browser can’t run Spotify playback: ' + e.message);
         });
 
@@ -166,7 +300,9 @@ var Playback = (function () {
         p.addListener('playback_error', function (e) {
           var played = sp.at ? sp.pos + (state.paused ? 0 : Date.now() - sp.at) : 0;
 
-          Log.add('playback_error', e.message, 'at ' + Math.round(played / 1000) + 's');
+          Log.add('playback_error', e.message, 'at ' + Math.round(played / 1000) + 's', state.track ? state.track.uri : '');
+
+          if (earlyError(played)) return;
 
           emit('error', {
             track: state.track,
@@ -190,7 +326,10 @@ var Playback = (function () {
 
       s.src = 'https://sdk.scdn.co/spotify-player.js';
 
+      if (readKey(FRAME_KEY) === 'own') useOwnFrame();
+
       s.onerror = function () {
+        document.createElement = makeElement;
         fail('Couldn’t load Spotify’s player. Is the TV online?');
       };
 
@@ -694,7 +833,10 @@ var Playback = (function () {
   });
 
   function restore() {
-    var o = Store.get('resume', null);
+    var o = Store.get('resume', null),
+      replay = readKey(REPLAY_KEY);
+
+    writeKey(REPLAY_KEY, '');
 
     if (!o || !o.track || !o.track.src || state.track) return false;
     if ((o.engine === 'spotify') !== SpotifyApi.linked()) return false;
@@ -723,6 +865,9 @@ var Playback = (function () {
     emit('state', state);
     emit('queue');
     Log.add('restored', o.engine, o.track.name, Math.round((o.pos || 0) / 1000) + ' s');
+
+    if (replay && o.engine === 'spotify') startPending(0);
+
     return true;
   }
 

@@ -1,7 +1,7 @@
 // webos 4 is chrome 53: es2016 max, no ?. or object spread
 var CFG = {
   appName: 'tunedeck',
-  version: '0.6.5',
+  version: '0.6.6',
   audius: 'https://api.audius.co/v1',
   lrclib: 'https://lrclib.net/api',
   spotifyApi: 'https://api.spotify.com/v1',
