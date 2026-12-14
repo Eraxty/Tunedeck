@@ -840,12 +840,15 @@ h3 {
 .psub b {
   color: var(--spice-text);
 }
-.pactions {
-  display: flex;
+.pactions.hs {
+  margin: 14px -8px 0;
+  padding: 8px;
+}
+.pactions > .in {
   align-items: center;
-  margin-top: 22px;
 }
 .abtn {
+  flex: none;
   height: 60px;
   padding: 0 22px;
   margin-right: 12px;

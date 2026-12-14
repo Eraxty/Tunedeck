@@ -442,12 +442,12 @@ var UI = (function () {
       (o.desc ? '<p class="pdesc">' + esc(o.desc) + '</p>' : '') +
       '<div class="psub">' +
       o.sub +
-      '</div><div class="pactions"></div></div>';
+      '</div><div class="pactions hs"><div class="in"></div></div></div>';
 
     parent.appendChild(hd);
     lazy(hd);
     if (o.cover && o.tint !== false) tintFrom(o.cover, hd);
-    return $('.pactions', hd);
+    return $('.pactions .in', hd);
   }
 
   function actionBtn(parent, icon, label, onClick, cls) {
