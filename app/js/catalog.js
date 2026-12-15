@@ -286,6 +286,139 @@ var Cat = (function () {
     Store.set('cat:' + key, null);
   }
 
+  function none() {
+    return [];
+  }
+
+  function shuffle(list) {
+    var out = list.slice();
+
+    for (var i = out.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1)),
+        swap = out[i];
+
+      out[i] = out[j];
+      out[j] = swap;
+    }
+
+    return out;
+  }
+
+  function artistSongs(id, name) {
+    var key = 'artistSongs:' + id,
+      q = encodeURIComponent('artist:"' + name + '"');
+
+    return memo(key, 3600000, function () {
+      return Promise.all(
+        [0, 10].map(function (off) {
+          return SpotifyApi.get('/search?type=track&limit=10&offset=' + off + '&q=' + q).then(
+            function (s) {
+              return s.tracks.items;
+            },
+            none
+          );
+        })
+      ).then(function (pages) {
+        var seen = {};
+
+        var songs = clean(
+          [].concat
+            .apply([], pages)
+            .filter(function (t) {
+              var mine =
+                  t &&
+                  t.artists &&
+                  t.artists.some(function (x) {
+                    return x.id === id;
+                  }),
+                title = t && t.name.toLowerCase();
+
+              if (!mine || seen[title]) return false;
+              seen[title] = 1;
+              return true;
+            })
+            .map(function (t) {
+              return track(t);
+            })
+        );
+
+        if (!songs.length) delete cache[key];
+        return songs;
+      });
+    });
+  }
+
+  function topTracks() {
+    if (!isSp()) return Promise.resolve([]);
+
+    return memo('topT', 600000, function () {
+      return SpotifyApi.get('/me/top/tracks?limit=30&time_range=short_term').then(function (j) {
+        return clean(
+          j.items.map(function (t) {
+            return track(t);
+          })
+        );
+      });
+    });
+  }
+
+  function recentLikes() {
+    return memo('recentLikes', 600000, function () {
+      return spAll('/me/tracks?limit=50', 50, function (i) {
+        return track(i.track);
+      });
+    });
+  }
+
+  // spotify gives apps no radio, so mix the artist's songs with your own
+  function radio(t) {
+    var source = t.src && t.src.source,
+      artistName = t.artist_names && t.artist_names[0],
+      fromArtist = Promise.resolve([]),
+      yours;
+
+    if (source === 'spotify') {
+      if (t.artist_id && artistName) fromArtist = artistSongs(t.artist_id, artistName);
+
+      yours = Promise.all([topTracks().catch(none), recentLikes().catch(none)]).then(
+        function (r) {
+          return r[0].concat(r[1]);
+        }
+      );
+    } else {
+      if (t.artist_id) fromArtist = Sources.artistTracks(t.artist_id, 20).catch(none);
+      yours = Promise.resolve(Library.liked());
+    }
+
+    return Promise.all([fromArtist, yours]).then(function (r) {
+      var seen = {};
+
+      function fresh(x) {
+        if (!x || !x.src || x.src.source !== source || x.episode) return false;
+
+        var name = (x.name + '|' + ((x.artist_names && x.artist_names[0]) || '')).toLowerCase();
+
+        if (seen[x.uri] || seen[name]) return false;
+        seen[x.uri] = 1;
+        seen[name] = 1;
+        return true;
+      }
+
+      fresh(t);
+
+      var artist = shuffle(r[0]).filter(fresh).slice(0, 15),
+        own = shuffle(r[1]).filter(fresh),
+        out = [t].concat(artist.splice(0, 2));
+
+      while (artist.length || own.length) {
+        if (own.length) out.push(own.shift());
+        if (artist.length) out.push(artist.shift());
+      }
+
+      return out.slice(0, 100);
+    });
+  }
+
   function fetchCollection(kind, id) {
     if (kind === 'album')
       return SpotifyApi.get('/albums/' + id).then(function (a) {
@@ -658,44 +791,9 @@ var Cat = (function () {
       return memo(key, 3600000, function () {
         return SpotifyApi.get('/artists/' + id).then(function (a) {
           var ar = artist(a);
-          var q = encodeURIComponent('artist:"' + a.name + '"');
 
           return Promise.all([
-            Promise.all(
-              [0, 10].map(function (off) {
-                return SpotifyApi.get('/search?type=track&limit=10&offset=' + off + '&q=' + q).then(
-                  function (s) {
-                    return s.tracks.items;
-                  },
-                  function () {
-                    return [];
-                  }
-                );
-              })
-            ).then(function (pages) {
-              var seen = {};
-
-              return clean(
-                [].concat
-                  .apply([], pages)
-                  .filter(function (t) {
-                    var mine =
-                        t &&
-                        t.artists &&
-                        t.artists.some(function (x) {
-                          return x.id === id;
-                        }),
-                      key = t && t.name.toLowerCase();
-
-                    if (!mine || seen[key]) return false;
-                    seen[key] = 1;
-                    return true;
-                  })
-                  .map(function (t) {
-                    return track(t);
-                  })
-              );
-            }),
+            artistSongs(id, a.name),
             spAll('/artists/' + id + '/albums?include_groups=album&limit=10', 40, album)
               .catch(function (e) {
                 bad = true;
@@ -897,21 +995,8 @@ var Cat = (function () {
           })
         : Promise.resolve([]);
     },
-    topTracks: function () {
-      return isSp()
-        ? memo('topT', 600000, function () {
-            return SpotifyApi.get('/me/top/tracks?limit=30&time_range=short_term').then(
-              function (j) {
-                return clean(
-                  j.items.map(function (t) {
-                    return track(t);
-                  })
-                );
-              }
-            );
-          })
-        : Promise.resolve([]);
-    },
+    topTracks: topTracks,
+    radio: radio,
     recent: function () {
       if (!isSp()) return Promise.resolve(Library.recent());
 

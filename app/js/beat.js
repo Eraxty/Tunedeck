@@ -1,11 +1,12 @@
 var Beat = (function () {
   // flashes peak a touch early, a light after the sound feels late
   var LEAD = 185,
-    SIDES = ['bottom', 'top', 'left', 'right'],
-    SHOWS = ['round', 'pairs', 'bounce', 'updown', 'floor'];
+    POOLS = 4,
+    SHOWS = ['chase', 'pairs', 'bounce', 'halves', 'middle'];
 
   var lights = null,
     flips = [false, false, false, false],
+    shown = ['', '', '', ''],
     palette = [],
     on = false,
     announce = false,
@@ -233,40 +234,45 @@ var Beat = (function () {
     return ratio > 1.8 && ratio < 2.2 ? g.p / 2 : g.p;
   }
 
-  // which edges light up on this beat; the show changes every two bars
-  function sidesFor(index) {
+  // which lights come on for this beat; the show changes every two bars
+  function poolsFor(index) {
     var show = SHOWS[Math.floor(index / 8) % SHOWS.length],
       beat = index % 4;
 
-    // beats between the downbeats, so the round reaches every edge
+    // beats between the downbeats, so a chase reaches every light
     var step = index - Math.floor(index / 4) - 1;
 
     if (beat === 0) return [0, 1, 2, 3];
-    if (show === 'round') return [[2, 1, 3, 0][step % 4]];
-    if (show === 'pairs') return index % 2 ? [2, 3] : [0, 1];
-    if (show === 'bounce') return [index % 2 ? 2 : 3, 0];
-    if (show === 'updown') return [index % 2 ? 1 : 0];
+    if (show === 'chase') return [step % 4];
+    if (show === 'pairs') return index % 2 ? [1, 2] : [0, 3];
+    if (show === 'bounce') return [[0, 1, 2, 3, 2, 1][step % 6]];
+    if (show === 'halves') return index % 2 ? [2, 3] : [0, 1];
 
-    return beat === 2 ? [0, 1] : [0];
+    return beat === 2 ? [1, 2] : [index % 8 < 4 ? 0 : 3];
   }
 
-  function pickColor() {
-    return palette.length ? palette[Math.floor(Math.random() * palette.length)] : '';
+  // each light keeps a colour, and they move along when the show changes
+  function colorFor(i, index) {
+    if (!palette.length) return '';
+    return palette[(i + Math.floor(index / 8)) % palette.length];
   }
 
   function flash(index) {
-    var on = sidesFor(index),
-      strong = index % 4 === 0,
-      together = pickColor();
+    var on = poolsFor(index),
+      strong = index % 4 === 0;
 
     for (var k = 0; k < on.length; k++) {
       var i = on[k],
-        c = strong ? together : pickColor();
+        c = colorFor(i, index);
 
-      if (c) lights[i].style.setProperty('--bc', c);
+      // a new colour repaints the light, so only set it when it changes
+      if (c && c !== shown[i]) {
+        lights[i].style.setProperty('--bc', c);
+        shown[i] = c;
+      }
 
       flips[i] = !flips[i];
-      lights[i].className = 'bt bt-' + SIDES[i] + ' ' + (strong ? 'hi' : 'lo') + (flips[i] ? 'A' : 'B');
+      lights[i].className = 'bt bt-' + i + ' ' + (strong ? 'hi' : 'lo') + (flips[i] ? 'A' : 'B');
     }
   }
 
@@ -360,11 +366,12 @@ var Beat = (function () {
   function attach(root) {
     root.innerHTML = '';
     lights = [];
+    shown = ['', '', '', ''];
 
-    for (var i = 0; i < SIDES.length; i++) {
+    for (var i = 0; i < POOLS; i++) {
       var el = document.createElement('div');
 
-      el.className = 'bt bt-' + SIDES[i];
+      el.className = 'bt bt-' + i;
       root.appendChild(el);
       lights.push(el);
     }

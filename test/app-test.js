@@ -763,6 +763,148 @@ const FREE_PROFILE = {
     await ctx.close();
   });
 
+  await test('the app opens on the last page after a restart, and back still goes home', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+    const opened = () => page.waitForFunction(() => window.UI && UI.current && UI.current());
+
+    await page.waitForFunction(() => window.UI && UI.current && UI.current() === 'home');
+    await page.evaluate(() => UI.go('settings'));
+    await sleep(700);
+    await page.reload();
+    await opened();
+    eq(await page.evaluate(() => UI.current()), 'settings', 'reopened page');
+
+    const log = await page.evaluate(() => Log.lines());
+
+    ok(log.some(l => /^\(before reload\) .* start /.test(l)), 'log from before the reload is kept');
+    ok(log.some(l => / page was reloaded$/.test(l)), 'says the page was reloaded');
+
+    await page.evaluate(() => UI.back());
+    eq(await page.evaluate(() => UI.current()), 'home', 'back');
+
+    await page.evaluate(() =>
+      localStorage.setItem('p:u1:nav', JSON.stringify([['home', null], ['gone', 1]]))
+    );
+
+    await page.reload();
+    await opened();
+    eq(await page.evaluate(() => UI.current()), 'home', 'unknown page falls back to home');
+    await ctx.close();
+  });
+
+  await test('a song from search plays a mix of that artist and your own songs', async () => {
+    const seed = {
+      'g:profiles': [{ id: 'u1', name: 'Tester', color: '#1ed760', created: 1, spotify: true }],
+      'g:lastProfile': 'u1',
+      'p:u1:spotify': { refresh_token: 'RT', clientId: KEY, linkedAt: 1 }
+    };
+
+    const { ctx, page } = await newPage(browser, { seed });
+
+    await page.waitForFunction(() => window.Cat && UI.current && UI.current() === 'home');
+
+    const mix = await page.evaluate(() => {
+      function song(id, name, artist, artistId) {
+        return {
+          uri: 'spotify:track:' + id,
+          id,
+          name,
+          artists: [{ id: artistId, name: artist }],
+          album: { images: [] },
+          duration_ms: 1000
+        };
+      }
+
+      const band = [1, 2, 3, 4, 5].map(n => song('b' + n, 'Band Song ' + n, 'Band', 'band'));
+      const remaster = song('b1x', 'Band Song 1', 'Band', 'band');
+      const stranger = song('x1', 'Not Theirs', 'Someone Else', 'else');
+      const top = [song('t1', 'Top One', 'Other', 'o'), song('t2', 'Top Two', 'Other', 'o')];
+      const liked = [song('l1', 'Liked One', 'Other', 'o'), band[0]];
+
+      SpotifyApi.get = path => {
+        if (path.indexOf('/search') === 0) {
+          const first = path.indexOf('offset=0') > 0;
+
+          return Promise.resolve({ tracks: { items: first ? band.concat(stranger) : [remaster] } });
+        }
+
+        if (path.indexOf('/me/top/tracks') === 0) return Promise.resolve({ items: top });
+        return Promise.reject(new Error('unexpected ' + path));
+      };
+
+      SpotifyApi.getAll = path => {
+        if (path.indexOf('/me/tracks') === 0)
+          return Promise.resolve(liked.map(t => ({ track: t })));
+
+        return Promise.reject(new Error('unexpected ' + path));
+      };
+
+      Cat.clear();
+
+      return Cat.radio(Cat.track(band[0])).then(list =>
+        list.map(t => ({ uri: t.uri, name: t.name, artist: t.artist_names[0] }))
+      );
+    });
+
+    const uris = mix.map(t => t.uri);
+    const names = mix.map(t => t.name);
+
+    eq(mix[0].uri, 'spotify:track:b1', 'picked song first');
+    eq(mix[1].artist + mix[2].artist, 'BandBand', 'two more by the artist next');
+    ok(mix[3].artist !== 'Band', 'then one of yours');
+    eq(new Set(uris).size, uris.length, 'no song twice');
+    eq(new Set(names).size, names.length, 'no remaster of a song already in');
+    ok(uris.indexOf('spotify:track:x1') < 0, 'leaves out other artists from the search');
+
+    ['b2', 'b3', 'b4', 'b5', 't1', 't2', 'l1'].forEach(id =>
+      ok(uris.indexOf('spotify:track:' + id) > 0, id + ' in the mix')
+    );
+
+    eq(mix.length, 8, 'everything else is in');
+    await ctx.close();
+  });
+
+  await test('pressing Beat steps through the looks and then turns it off', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await page.waitForFunction(() => window.UI && UI.current && UI.current() === 'home');
+
+    await page.evaluate(t => {
+      Playback.play([t], 0, { name: 'Test' });
+      UI.openPlayer();
+    }, audius('a1', 'Song'));
+
+    await page.waitForSelector('.player .t-beat');
+
+    const press = () =>
+      page.evaluate(() => {
+        document.querySelector('.player .t-beat').click();
+
+        const player = document.querySelector('.player'),
+          toast = document.getElementById('toast');
+
+        return {
+          on: player.classList.contains('beat-on'),
+          look: ['lights', 'corners', 'edges'].filter(l => player.classList.contains('beat-' + l)).join(),
+          toast: toast.textContent
+        };
+      });
+
+    const seen = [];
+
+    for (let i = 0; i < 5; i++) seen.push(await press());
+
+    eq(seen.map(s => s.on + ' ' + s.look).join(' | '),
+      'true lights | true corners | true edges | false edges | true lights', 'cycle');
+
+    // free songs have no beat data, and saying so beats naming the look
+    eq(seen.map(s => s.toast).slice(0, 4).join(' | '),
+      'Beat not available for this song | Beat: Corners | Beat: Edges | Beat off', 'popups');
+
+    eq(await page.evaluate(() => Store.get('player').look), 'lights', 'look remembered');
+    await ctx.close();
+  });
+
   await test('lyrics with word timings show as plain lines, without <mm:ss> tags', async () => {
     const seed = Object.assign({}, FREE_PROFILE, {
       'p:u1:resume': {

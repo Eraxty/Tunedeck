@@ -593,6 +593,8 @@ var UI = (function () {
       if (history.length > 40) history.splice(1, 1);
     }
 
+    Store.set('nav', history);
+
     if (current) document.body.classList.remove('page-' + current);
     current = id;
     document.body.classList.add('page-' + id);
@@ -636,6 +638,29 @@ var UI = (function () {
     var p = history[history.length - 1];
 
     if (p) go(p[0], p[1], true);
+  }
+
+  function resume() {
+    var saved = Store.get('nav', null);
+
+    if (!Array.isArray(saved)) return go('home');
+
+    var pages = saved.filter(function (p) {
+      return Array.isArray(p) && views[p[0]];
+    });
+
+    if (!pages.length) return go('home');
+
+    var last = pages[pages.length - 1];
+
+    history = pages;
+
+    try {
+      go(last[0], last[1], true);
+    } catch (e) {
+      Log.add('resume', last[0], e.message);
+      go('home');
+    }
   }
 
   function layer(cls, html, opts) {
@@ -1440,51 +1465,66 @@ var UI = (function () {
     });
   }
 
-  // a cover with one hue still gets a few shades to flash with
+  // a cover with one hue still gets neighbouring hues to flash with
   function beatPalette(list, fallback) {
-    var out = list.map(function (c) {
-      return vivid(c[0], c[1], c[2]);
+    var out = [],
+      hues = [];
+
+    // neighbouring buckets often hold the same colour twice
+    list.forEach(function (c) {
+      var hue = hueOf(c[0], c[1], c[2]);
+
+      var near = hues.some(function (h) {
+        var gap = Math.abs(h - hue);
+
+        return Math.min(gap, 360 - gap) < 25;
+      });
+
+      if (near) return;
+
+      hues.push(hue);
+      out.push(vivid(c[0], c[1], c[2]));
     });
 
     if (!out.length) out.push(fallback);
 
-    var base = out[0].split(',');
+    var base = out[0].split(',').map(Number),
+      hue = hueOf(base[0], base[1], base[2]),
+      grey = Math.max.apply(null, base) - Math.min.apply(null, base) < 20,
+      shifts = [40, 320];
 
     while (out.length < 3) {
-      var mix = out.length === 1 ? 0.45 : 0.75;
-
-      out.push(
-        base
-          .map(function (v) {
-            return Math.round(+v + (255 - v) * mix);
-          })
-          .join(',')
-      );
+      out.push(grey ? out[0] : hsl((hue + shifts.shift()) % 360, 0.7));
     }
 
     return out;
   }
 
-  function vivid(r, g, b) {
-    r /= 255;
-    g /= 255;
-    b /= 255;
-
+  function hueOf(r, g, b) {
     var mx = Math.max(r, g, b),
       mn = Math.min(r, g, b),
       d = mx - mn,
-      hue = 0,
-      sat = d / (1 - Math.abs(mx + mn - 1) || 1);
+      hue = 0;
 
-    if (sat < 0.12) return '235,235,235';
+    if (!d) return 0;
 
     if (mx === r) hue = ((g - b) / d) % 6;
     else if (mx === g) hue = (b - r) / d + 2;
     else hue = (r - g) / d + 4;
 
-    hue = (hue * 60 + 360) % 360;
-    sat = Math.max(sat, 0.6);
+    return (hue * 60 + 360) % 360;
+  }
 
+  function vivid(r, g, b) {
+    var mx = Math.max(r, g, b) / 255,
+      mn = Math.min(r, g, b) / 255,
+      sat = (mx - mn) / (1 - Math.abs(mx + mn - 1) || 1);
+
+    if (sat < 0.12) return '235,235,235';
+    return hsl(hueOf(r, g, b), Math.max(sat, 0.6));
+  }
+
+  function hsl(hue, sat) {
     var light = 0.62,
       c = (1 - Math.abs(2 * light - 1)) * sat,
       x = c * (1 - Math.abs(((hue / 60) % 2) - 1)),
@@ -1532,13 +1572,13 @@ var UI = (function () {
       try {
         var c = document.createElement('canvas');
 
-        c.width = c.height = 12;
+        c.width = c.height = 24;
 
         var x = c.getContext('2d');
 
-        x.drawImage(img, 0, 0, 12, 12);
+        x.drawImage(img, 0, 0, 24, 24);
 
-        var d = x.getImageData(0, 0, 12, 12).data,
+        var d = x.getImageData(0, 0, 24, 24).data,
           r = 0,
           g = 0,
           b = 0,
@@ -1890,8 +1930,26 @@ var UI = (function () {
       dark: !!p.dark,
       clock: !!p.clock,
       beat: !!p.beat,
+      look: BEAT_LOOKS.indexOf(p.look) >= 0 ? p.look : BEAT_LOOKS[0],
       bar: p.bar !== false
     };
+  }
+
+  var BEAT_LOOKS = ['lights', 'corners', 'edges'],
+    BEAT_NAMES = { lights: 'Stage lights', corners: 'Corners', edges: 'Edges' };
+
+  // each press goes to the next look, and after the last one turns the beat off
+  function nextBeatLook() {
+    var p = prefs(),
+      next = p.beat ? BEAT_LOOKS[BEAT_LOOKS.indexOf(p.look) + 1] : BEAT_LOOKS[0];
+
+    p.beat = !!next;
+    if (next) p.look = next;
+    Store.set('player', p);
+    applyPlayerMode();
+
+    toast(next ? 'Beat: ' + BEAT_NAMES[next] : 'Beat off');
+    if (next === BEAT_LOOKS[0]) Beat.turnedOn();
   }
 
   function openPlayer(mode) {
@@ -2020,10 +2078,7 @@ var UI = (function () {
       Focus.set($('.pl-hide', L.el));
     };
 
-    $('.t-beat', L.el).onclick = function () {
-      toggle('beat');
-      if (prefs().beat) Beat.turnedOn();
-    };
+    $('.t-beat', L.el).onclick = nextBeatLook;
 
     $('.t-early', L.el).onclick = function () {
       nudge(100);
@@ -2071,6 +2126,11 @@ var UI = (function () {
     P.classList.toggle('show-clock', p.clock);
     $('.t-clock', P).classList.toggle('on', p.clock);
     P.classList.toggle('beat-on', p.beat);
+
+    BEAT_LOOKS.forEach(function (look) {
+      P.classList.toggle('beat-' + look, p.look === look);
+    });
+
     P.classList.toggle('foot-hidden', !p.bar);
     $('.t-beat', P).classList.toggle('on', p.beat);
     Beat.enable(p.beat);
@@ -2334,6 +2394,7 @@ var UI = (function () {
     go: go,
     back: back,
     refresh: refresh,
+    resume: resume,
     register: function (id, fn) {
       views[id] = fn;
     },

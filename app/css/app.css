@@ -2804,64 +2804,119 @@ body.tinted {
 }
 .bt {
   position: absolute;
+  bottom: 0;
+  width: 160px;
+  height: 110px;
   opacity: 0;
   -webkit-transform: scale(4);
   transform: scale(4);
+  -webkit-transform-origin: 50% 100%;
+  transform-origin: 50% 100%;
+  background: radial-gradient(ellipse 50% 100% at 50% 100%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.95) 0, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.55) 25%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.18) 60%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0) 100%);
   will-change: opacity;
   pointer-events: none;
 }
-.bt-bottom,
-.bt-top {
-  left: 0;
-  width: 480px;
-  height: 32px;
+.bt-0 {
+  left: 120px;
 }
-.bt-bottom {
-  bottom: 0;
-  height: 48px;
+.bt-1 {
+  left: 640px;
+}
+.bt-2 {
+  left: 1120px;
+}
+.bt-3 {
+  left: 1640px;
+}
+/* corners go round the screen: bottom left, top left, top right, bottom right */
+.beat-corners .bt {
+  width: 150px;
+  height: 100px;
+}
+.beat-corners .bt-0 {
+  left: 0;
   -webkit-transform-origin: 0 100%;
   transform-origin: 0 100%;
-  background: linear-gradient(to top, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.95) 0, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.6) 20%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.2) 60%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0) 100%);
+  background: radial-gradient(ellipse 100% 100% at 0 100%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.9) 0, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.45) 30%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.12) 65%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0) 100%);
 }
-.bt-top {
+.beat-corners .bt-1 {
   top: 0;
+  bottom: auto;
+  left: 0;
   -webkit-transform-origin: 0 0;
   transform-origin: 0 0;
-  background: linear-gradient(to bottom, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.95) 0, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.45) 12%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.12) 50%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0) 100%);
+  background: radial-gradient(ellipse 100% 100% at 0 0, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.9) 0, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.45) 30%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.12) 65%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0) 100%);
 }
-.bt-left,
-.bt-right {
+.beat-corners .bt-2 {
   top: 0;
+  bottom: auto;
+  left: auto;
+  right: 0;
+  -webkit-transform-origin: 100% 0;
+  transform-origin: 100% 0;
+  background: radial-gradient(ellipse 100% 100% at 100% 0, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.9) 0, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.45) 30%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.12) 65%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0) 100%);
+}
+.beat-corners .bt-3 {
+  left: auto;
+  right: 0;
+  -webkit-transform-origin: 100% 100%;
+  transform-origin: 100% 100%;
+  background: radial-gradient(ellipse 100% 100% at 100% 100%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.9) 0, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.45) 30%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.12) 65%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0) 100%);
+}
+/* edges go round too: left, top, right, bottom */
+.beat-edges .bt-0,
+.beat-edges .bt-2 {
+  top: 0;
+  bottom: auto;
   width: 32px;
   height: 270px;
 }
-.bt-left {
+.beat-edges .bt-0 {
   left: 0;
   -webkit-transform-origin: 0 0;
   transform-origin: 0 0;
   background: linear-gradient(to right, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.95) 0, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.45) 12%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.12) 50%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0) 100%);
 }
-.bt-right {
+.beat-edges .bt-1 {
+  top: 0;
+  bottom: auto;
+  left: 0;
+  width: 480px;
+  height: 32px;
+  -webkit-transform-origin: 0 0;
+  transform-origin: 0 0;
+  background: linear-gradient(to bottom, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.95) 0, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.45) 12%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.12) 50%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0) 100%);
+}
+.beat-edges .bt-2 {
+  left: auto;
   right: 0;
   -webkit-transform-origin: 100% 0;
   transform-origin: 100% 0;
   background: linear-gradient(to left, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.95) 0, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.45) 12%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.12) 50%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0) 100%);
 }
+.beat-edges .bt-3 {
+  left: 0;
+  width: 480px;
+  height: 48px;
+  -webkit-transform-origin: 0 100%;
+  transform-origin: 0 100%;
+  background: linear-gradient(to top, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.95) 0, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.6) 20%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.2) 60%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0) 100%);
+}
 .bt.hiA {
-  -webkit-animation: beatHiA 0.45s ease-out;
-  animation: beatHiA 0.45s ease-out;
+  -webkit-animation: beatHiA 0.32s ease-out;
+  animation: beatHiA 0.32s ease-out;
 }
 .bt.hiB {
-  -webkit-animation: beatHiB 0.45s ease-out;
-  animation: beatHiB 0.45s ease-out;
+  -webkit-animation: beatHiB 0.32s ease-out;
+  animation: beatHiB 0.32s ease-out;
 }
 .bt.loA {
-  -webkit-animation: beatLoA 0.45s ease-out;
-  animation: beatLoA 0.45s ease-out;
+  -webkit-animation: beatLoA 0.32s ease-out;
+  animation: beatLoA 0.32s ease-out;
 }
 .bt.loB {
-  -webkit-animation: beatLoB 0.45s ease-out;
-  animation: beatLoB 0.45s ease-out;
+  -webkit-animation: beatLoB 0.32s ease-out;
+  animation: beatLoB 0.32s ease-out;
 }
 @-webkit-keyframes beatHiA {
   0% {

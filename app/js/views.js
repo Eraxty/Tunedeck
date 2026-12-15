@@ -55,6 +55,40 @@
     return { name: name };
   }
 
+  var radioReq = 0;
+
+  // falls back to the search results if the mix is slow or fails
+  function playRadio(t, list, i, name) {
+    if (!t || t.episode) return Playback.play(list, i, trackCtx(name));
+
+    var req = ++radioReq,
+      before = Playback.context(),
+      started = false;
+
+    function start(tracks, index, ctxName) {
+      if (started || req !== radioReq || Playback.context() !== before) return;
+
+      started = true;
+      Playback.play(tracks, index, trackCtx(ctxName));
+    }
+
+    var slow = setTimeout(function () {
+      start(list, i, name);
+    }, 2500);
+
+    Cat.radio(t).then(
+      function (mix) {
+        clearTimeout(slow);
+        start(mix, 0, t.name + ' Radio');
+      },
+      function (e) {
+        clearTimeout(slow);
+        Log.add('radio', e.message);
+        start(list, i, name);
+      }
+    );
+  }
+
   function rememberArt(items) {
     var urls = [];
 
@@ -314,7 +348,7 @@
     function openRecent(it) {
       remember(it);
       if (it.kind) UI.open(it);
-      else Playback.play([it], 0, trackCtx('Search'));
+      else playRadio(it, [it], 0, 'Search');
     }
 
     function recentRow() {
@@ -494,7 +528,7 @@
         tb.onclick = function () {
           remember(best);
           if (best.kind) UI.open(best);
-          else Playback.play(r.tracks, 0, trackCtx('Search: ' + v));
+          else playRadio(best, r.tracks, 0, 'Search: ' + v);
         };
 
         var lw = h('div', 'lead-left', '<h2>Top result</h2>');
@@ -512,7 +546,7 @@
           compact: true,
           onPick: function (i) {
             remember(r.tracks[i]);
-            Playback.play(r.tracks, i, trackCtx('Search: ' + v));
+            playRadio(r.tracks[i], r.tracks, i, 'Search: ' + v);
           }
         });
       }
@@ -552,7 +586,7 @@
           compact: true,
           onPick: function (i) {
             remember(r.tracks[i + 4]);
-            Playback.play(r.tracks, i + 4, trackCtx('Search: ' + v));
+            playRadio(r.tracks[i + 4], r.tracks, i + 4, 'Search: ' + v);
           }
         });
       }

@@ -5,7 +5,7 @@ Profiles.start(function () {
   Log.add('profile', Profiles.current().name, SpotifyApi.linked() ? 'spotify' : 'audius');
   Ext.boot();
   UI.init();
-  UI.go('home');
+  UI.resume();
   Playback.restore();
   Updates.start();
   Diag.probe();
