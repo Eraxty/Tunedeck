@@ -909,6 +909,28 @@ var Account = (function () {
         });
     });
 
+    section(root, 'Look', function (s) {
+      var tint = row(s, 'image', '', '', function () {
+        Store.set('tint', !Store.get('tint', true));
+        UI.syncTint();
+        paintTint();
+      });
+
+      function paintTint() {
+        var on = Store.get('tint', true);
+
+        tint.querySelector('.t').textContent = 'Colors from the cover: ' + (on ? 'on' : 'off');
+
+        tint.querySelector('.s').textContent = document.body.classList.contains('themed')
+          ? 'Your marketplace theme sets the colors right now'
+          : 'Buttons, progress and highlights take the color of the song that is playing';
+
+        tint.classList.toggle('on', on);
+      }
+
+      paintTint();
+    });
+
     section(root, 'About', function (s) {
       var up = row(s, 'download', '', '', function () {
         paintUp('Checking…');

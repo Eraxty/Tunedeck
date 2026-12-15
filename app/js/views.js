@@ -1111,6 +1111,8 @@
 
         root.appendChild(box);
 
+        var list = null;
+
         function draw() {
           box.innerHTML = '';
 
@@ -1119,7 +1121,7 @@
             return;
           }
 
-          UI.trackList(box, eps, {
+          list = UI.trackList(box, eps, {
             noLike: true,
             albumCol: 'Released',
             col: episodeInfo,
@@ -1142,9 +1144,7 @@
                   next = m.next;
                   draw();
 
-                  var rows = box.querySelectorAll('.tmain');
-
-                  Focus.set(rows[Math.min(from, rows.length - 1)]);
+                  list.focusIndex(from);
                 },
                 function (e) {
                   mb.textContent = 'More episodes';

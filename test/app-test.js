@@ -803,6 +803,140 @@ const FREE_PROFILE = {
     await ctx.close();
   });
 
+  await test('beat flash finds the beat from the analysis that matches the song length', async () => {
+    const seed = FREE_PROFILE;
+    const { ctx, page } = await newPage(browser, { seed });
+    let mbDown = true,
+      mbHits = 0,
+      lookups = 0;
+
+    const beats = (count, period, offset, jitter) => {
+      const out = [];
+
+      for (let i = 0; i < count; i++) out.push(offset + i * period + (i % 2 ? jitter : -jitter));
+      return out;
+    };
+
+    const files = {
+      0: { length: 260, beats: beats(400, 0.5, 0.1, 0) },
+      1: { length: 200.4, beats: beats(400, 0.5, 0.2, 0.125) },
+      2: { length: 200.2, beats: beats(400, 0.5, 0.31, 0.01) }
+    };
+
+    const json = (route, status, body) =>
+      route.fulfill({
+        status,
+        contentType: 'application/json',
+        headers: { 'access-control-allow-origin': '*' },
+        body: JSON.stringify(body)
+      });
+
+    await ctx.route(/reccobeats|musicbrainz|acousticbrainz/, route => {
+      const u = route.request().url();
+
+      lookups++;
+
+      if (/audio-features/.test(u))
+        return json(route, 200, { content: [{ tempo: 120, energy: 0.8, valence: 0.5 }] });
+
+      if (/musicbrainz/.test(u)) mbHits++;
+
+      if (/musicbrainz/.test(u))
+        return mbDown ? json(route, 503, {}) : json(route, 200, { recordings: [{ id: 'rec1' }] });
+
+      const n = /n=(\d+)/.exec(u)[1],
+        f = files[n];
+
+      if (!f) return json(route, 404, {});
+
+      return json(route, 200, {
+        metadata: { audio_properties: { length: f.length } },
+        rhythm: { beats_position: f.beats }
+      });
+    });
+
+    await until(() => page.evaluate(() => typeof Beat !== 'undefined'), 'app');
+
+    const song = { uri: 'spotify:track:abc123', duration: 200000, isrc: 'XX0000000001' };
+    const grid = () => page.evaluate(() => Beat.status().grid);
+    const toast = () =>
+      page.evaluate(() => {
+        const el = document.getElementById('toast'),
+          text = el.classList.contains('show') ? el.textContent : '';
+
+        el.classList.remove('show');
+        return text;
+      });
+
+    await page.evaluate(t => {
+      Beat.enable(true);
+      Beat.onTrack(t);
+    }, song);
+    await sleep(800);
+    eq(lookups, 0, 'no lookups while the player is closed');
+
+    await page.evaluate(() => {
+      Beat.attach(document.createElement('div'));
+      Beat.turnedOn();
+    });
+
+    await until(() => mbHits > 0 && grid().then(g => g === undefined), 'retry state after outage');
+    await until(() => toast().then(t => t === 'Beat not available for this song'), 'says so after turning it on');
+    eq(await page.evaluate(() => 'grid' in JSON.parse(localStorage.getItem('g:feat')).abc123), false, 'outage not cached');
+
+    mbDown = false;
+    await page.evaluate(t => Beat.onTrack(t), song);
+    await until(() => grid().then(g => !!g), 'grid found');
+    eq(JSON.stringify(await grid()), JSON.stringify({ p: 500, o: 310 }), 'grid from the clean matching file');
+    eq(await toast(), '', 'quiet when the beat is known');
+
+    const gaps = await page.evaluate(
+      () =>
+        new Promise(done => {
+          const el = document.createElement('div'),
+            seen = [],
+            start = performance.now();
+
+          let noise = 0;
+
+          // one beat can light several edges, count it once
+          new MutationObserver(() => {
+            const now = performance.now();
+
+            if (!seen.length || now - seen[seen.length - 1] > 100) seen.push(now);
+          }).observe(el, { attributes: true, subtree: true });
+
+          Playback.state.paused = false;
+          Playback.state.track = { uri: 'spotify:track:abc123' };
+          Playback.position = () => performance.now() - start + noise;
+
+          // spotify's reported position wobbles around the real one on every sync
+          const sync = setInterval(() => {
+            noise = Math.round(Math.random() * 80 - 40);
+            Beat.enable(true);
+          }, 230);
+
+          Beat.attach(el);
+
+          setTimeout(() => {
+            clearInterval(sync);
+            Playback.state.paused = true;
+            done(seen.slice(2).map((t, i) => Math.round(t - seen[i + 1])));
+          }, 6000);
+        })
+    );
+
+    ok(gaps.length >= 8, 'flashes keep coming: ' + gaps.length);
+    ok(gaps.every(d => d > 465 && d < 535), 'evenly spaced through position wobble: ' + gaps);
+
+    await page.evaluate(() => Beat.onTrack({ uri: 'audius:track:1', duration: 200000 }));
+    eq(await toast(), '', 'no popup on song changes');
+    await page.evaluate(() => Beat.turnedOn());
+    eq(await toast(), 'Beat not available for this song', 'free songs have no beat data');
+
+    await ctx.close();
+  });
+
   await browser.close();
   bridge.kill();
   console.log(failed ? failed + ' of ' + count + ' FAILED' : 'all ' + count + ' passed');

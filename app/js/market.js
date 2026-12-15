@@ -344,6 +344,7 @@ var Ext = (function () {
 
     if (f) t = { ini: featuredIni(f), css: '' };
     document.body.classList.toggle('themed', !!t);
+    if (window.UI && UI.syncTint) setTimeout(UI.syncTint, 0);
 
     if (!t) {
       el.textContent = '';

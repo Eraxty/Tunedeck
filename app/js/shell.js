@@ -285,8 +285,14 @@ var UI = (function () {
           (noAlbum || opts.noAlbum ? ' no-al' : '') +
           (opts.noLike ? ' no-like' : '')
       ),
-      shown = 0,
-      PAGE = 60;
+      start = 0,
+      end = 0,
+      rowH = 76,
+      measured = false,
+      marked = {},
+      rows = {},
+      BEFORE = 30,
+      AFTER = 50;
 
     list.innerHTML =
       '<div class="th"><span class="i">#</span><span class="n">Title</span><span class="al">' +
@@ -295,35 +301,125 @@ var UI = (function () {
       Icon('clock', 22) +
       '</span></div>';
 
+    var topPad = h('div', 'tpad'),
+      bottomPad = h('div', 'tpad');
+
+    list.appendChild(topPad);
+    list.appendChild(bottomPad);
     parent.appendChild(list);
 
-    function more() {
-      var end = Math.min(tracks.length, shown + PAGE),
-        page = tracks.slice(shown, end);
+    function measure() {
+      if (measured || end - start < 2) return;
 
-      for (var i = shown; i < end; i++) list.appendChild(row(tracks[i], i, end));
-      shown = end;
-      lazy(list);
-      markPlaying();
+      var a = rows[start].getBoundingClientRect(),
+        b = rows[start + 1].getBoundingClientRect();
 
-      if (!opts.noLike)
-        Cat.checkLikedMany(page).then(function () {
-          page.forEach(function (t) {
+      if (b.top - a.top > 20) {
+        rowH = b.top - a.top;
+        measured = true;
+      }
+    }
+
+    function pads() {
+      topPad.style.height = start * rowH + 'px';
+      bottomPad.style.height = (tracks.length - end) * rowH + 'px';
+    }
+
+    function build(from, to) {
+      var frag = document.createDocumentFragment(),
+        fresh = [];
+
+      for (var i = from; i < to; i++) {
+        rows[i] = row(tracks[i], i);
+        frag.appendChild(rows[i]);
+        fresh.push(tracks[i]);
+      }
+
+      if (!opts.noLike && fresh.length)
+        Cat.checkLikedMany(fresh).then(function () {
+          fresh.forEach(function (t) {
             if (t._paint) t._paint(Cat.isLiked(t));
           });
         });
+
+      return frag;
     }
 
-    function row(t, i, end) {
-      var r = h('div', 'trow' + (t.missing ? ' missing' : ''));
+    function drop(i) {
+      var r = rows[i];
+
+      if (!r) return;
+
+      if (io)
+        $$('[data-bg]', r).forEach(function (el) {
+          io.unobserve(el);
+        });
+
+      list.removeChild(r);
+      delete rows[i];
+
+      // let the removed row be freed
+      var t = tracks[i];
+
+      if (t && t._row === r) {
+        t._row = null;
+        t._paint = null;
+      }
+    }
+
+    // keep only rows near the focus or scroll position in the page
+    function ensure(center) {
+      var len = tracks.length;
+
+      if (!len) return;
+      center = Math.max(0, Math.min(len - 1, center));
+
+      var nearTop = start > 0 && center - start < 15,
+        nearBottom = end < len && end - center < 25,
+        outside = center < start || center >= end;
+
+      if (end > 0 && !nearTop && !nearBottom && !outside) return;
+
+      var want0 = Math.max(0, center - BEFORE),
+        want1 = Math.min(len, center + AFTER),
+        had = Focus.current && list.contains(Focus.current),
+        k;
+
+      if (want0 >= end || want1 <= start) {
+        for (k = start; k < end; k++) drop(k);
+        start = want0;
+        end = want0;
+      }
+
+      for (k = start; k < want0; k++) drop(k);
+      for (k = want1; k < end; k++) drop(k);
+
+      if (want0 < start) list.insertBefore(build(want0, start), topPad.nextSibling);
+      if (want1 > Math.max(end, want0)) list.insertBefore(build(Math.max(end, want0), want1), bottomPad);
+
+      start = want0;
+      end = want1;
+      pads();
+      lazy(list);
+      markPlaying();
+      measure();
+      pads();
+
+      if (had && !list.contains(Focus.current)) {
+        var r = rows[Math.min(end - 1, Math.max(start, center))];
+
+        if (r) Focus.set(r.firstChild, true);
+      }
+    }
+
+    function row(t, i) {
+      var r = h('div', 'trow' + (t.missing || marked[i] ? ' missing' : ''));
       var b = h('button', 'tmain f');
 
       b.innerHTML =
         '<span class="i"><span class="num">' +
         (i + 1) +
-        '</span><span class="eq">' +
-        Icon('play', 20) +
-        '</span></span>' +
+        '</span><span class="eq"><i></i><i></i><i></i></span></span>' +
         (opts.noCover
           ? ''
           : '<span class="tc"' + bg(t.cover_small || t.album_cover_url) + '></span>') +
@@ -340,12 +436,12 @@ var UI = (function () {
         '</span>';
 
       b.setAttribute('data-uri', t.uri || '');
+      b._i = i;
 
       b.onclick = function () {
         opts.onPick(i);
       };
 
-      if (i === end - 1 && end < tracks.length) b._more = true;
       r.appendChild(b);
 
       if (t.src && !opts.noLike) {
@@ -390,28 +486,30 @@ var UI = (function () {
     }
 
     list.more = function (el) {
-      if (el._more) {
-        el._more = false;
-        more();
-      }
+      var r = el.closest('.trow'),
+        b = r && r.firstChild;
+
+      if (b && b._i != null) ensure(b._i);
     };
 
-    list.moreAll = function () {
-      var last = list.lastChild && list.lastChild.firstChild;
+    list.view = function (scroller) {
+      var top = scroller.getBoundingClientRect().top - topPad.getBoundingClientRect().top;
 
-      if (last && last._more) {
-        last._more = false;
-        more();
-      }
+      ensure(Math.max(0, Math.floor(top / rowH)) + 6);
     };
 
     list.mark = function (i, missing) {
-      var t = tracks[i];
-
-      if (t && t._row) t._row.classList.toggle('missing', missing);
+      marked[i] = missing;
+      if (rows[i]) rows[i].classList.toggle('missing', missing);
     };
 
-    more();
+    list.focusIndex = function (i) {
+      i = Math.max(0, Math.min(tracks.length - 1, i));
+      ensure(i);
+      if (rows[i]) Focus.set(rows[i].firstChild);
+    };
+
+    ensure(0);
     return list;
   }
 
@@ -725,6 +823,40 @@ var UI = (function () {
 
   var toastT;
 
+  var skips = 0;
+
+  function skipTip() {
+    if (Store.gget('tipChannel', false)) return;
+
+    skips++;
+    if (skips < 3) return;
+    Store.gset('tipChannel', true);
+
+    var tip = h(
+      'div',
+      'ch-tip',
+      '<div class="tip-key"><span>' +
+        Icon('back', 22) +
+        '</span><b>CH</b><span>' +
+        Icon('back', 22) +
+        '</span></div><div class="tip-text"><b>Tip</b>You can also skip songs with the channel up and down buttons on your remote</div>'
+    );
+
+    document.body.appendChild(tip);
+
+    requestAnimationFrame(function () {
+      tip.classList.add('show');
+    });
+
+    setTimeout(function () {
+      tip.classList.remove('show');
+
+      setTimeout(function () {
+        if (tip.parentNode) tip.parentNode.removeChild(tip);
+      }, 400);
+    }, 6000);
+  }
+
   function toast(msg) {
     els.toast = els.toast || $('#toast');
     els.toast.textContent = msg;
@@ -909,9 +1041,29 @@ var UI = (function () {
       s
     );
 
-    ctlBtn(parent, 'prev', Playback.prev, '', s);
+    ctlBtn(
+      parent,
+      'prev',
+      function () {
+        Playback.prev();
+        skipTip();
+      },
+      '',
+      s
+    );
+
     ctlBtn(parent, 'play', Playback.toggle, 'c-play' + (big ? ' big default' : ''), big ? 48 : 32);
-    ctlBtn(parent, 'next', Playback.next, '', s);
+
+    ctlBtn(
+      parent,
+      'next',
+      function () {
+        Playback.next();
+        skipTip();
+      },
+      '',
+      s
+    );
     ctlBtn(parent, 'repeat', cycleRepeat, 'c-repeat', s);
   }
 
@@ -1121,6 +1273,7 @@ var UI = (function () {
     });
 
     document.body.classList.toggle('buffering', !!s.buffering && !s.paused);
+    document.body.classList.toggle('paused', !!s.paused);
   }
 
   function onTrack(t) {
@@ -1143,6 +1296,7 @@ var UI = (function () {
         if (Playback.state.track === t) syncLikeIcons();
       });
 
+    Beat.onTrack(t);
     fillNpv(t);
     if (els.player) fillPlayer();
     loadLyrics(t);
@@ -1242,6 +1396,133 @@ var UI = (function () {
     });
   }
 
+  // the hues covering most of the cover, biggest first; averaging mixed colors gives grey
+  function coverColors(d) {
+    var buckets = [],
+      k;
+
+    for (k = 0; k < 12; k++) buckets.push({ n: 0, r: 0, g: 0, b: 0 });
+
+    for (var i = 0; i < d.length; i += 4) {
+      var r = d[i],
+        g = d[i + 1],
+        b = d[i + 2],
+        mx = Math.max(r, g, b),
+        mn = Math.min(r, g, b);
+
+      if (mx - mn < 40 || mx < 50) continue;
+
+      var hue;
+
+      if (mx === r) hue = ((g - b) / (mx - mn) + 6) % 6;
+      else if (mx === g) hue = (b - r) / (mx - mn) + 2;
+      else hue = (r - g) / (mx - mn) + 4;
+
+      var bucket = buckets[Math.floor(hue * 2) % 12],
+        weight = (mx - mn) / 255;
+
+      bucket.n += weight;
+      bucket.r += r * weight;
+      bucket.g += g * weight;
+      bucket.b += b * weight;
+    }
+
+    var found = buckets
+      .filter(function (b) {
+        return b.n > 2;
+      })
+      .sort(function (a, b) {
+        return b.n - a.n;
+      });
+
+    return found.slice(0, 4).map(function (b) {
+      return [b.r / b.n, b.g / b.n, b.b / b.n];
+    });
+  }
+
+  // a cover with one hue still gets a few shades to flash with
+  function beatPalette(list, fallback) {
+    var out = list.map(function (c) {
+      return vivid(c[0], c[1], c[2]);
+    });
+
+    if (!out.length) out.push(fallback);
+
+    var base = out[0].split(',');
+
+    while (out.length < 3) {
+      var mix = out.length === 1 ? 0.45 : 0.75;
+
+      out.push(
+        base
+          .map(function (v) {
+            return Math.round(+v + (255 - v) * mix);
+          })
+          .join(',')
+      );
+    }
+
+    return out;
+  }
+
+  function vivid(r, g, b) {
+    r /= 255;
+    g /= 255;
+    b /= 255;
+
+    var mx = Math.max(r, g, b),
+      mn = Math.min(r, g, b),
+      d = mx - mn,
+      hue = 0,
+      sat = d / (1 - Math.abs(mx + mn - 1) || 1);
+
+    if (sat < 0.12) return '235,235,235';
+
+    if (mx === r) hue = ((g - b) / d) % 6;
+    else if (mx === g) hue = (b - r) / d + 2;
+    else hue = (r - g) / d + 4;
+
+    hue = (hue * 60 + 360) % 360;
+    sat = Math.max(sat, 0.6);
+
+    var light = 0.62,
+      c = (1 - Math.abs(2 * light - 1)) * sat,
+      x = c * (1 - Math.abs(((hue / 60) % 2) - 1)),
+      m = light - c / 2,
+      rgb = [0, 0, 0];
+
+    if (hue < 60) rgb = [c, x, 0];
+    else if (hue < 120) rgb = [x, c, 0];
+    else if (hue < 180) rgb = [0, c, x];
+    else if (hue < 240) rgb = [0, x, c];
+    else if (hue < 300) rgb = [x, 0, c];
+    else rgb = [c, 0, x];
+
+    return rgb
+      .map(function (v) {
+        return Math.round((v + m) * 255);
+      })
+      .join(',');
+  }
+
+  var artRgb = '';
+
+  function tintOn() {
+    return Store.get('tint', true) && !document.body.classList.contains('themed');
+  }
+
+  function setArtColor(rgb) {
+    if (rgb) artRgb = rgb;
+
+    var on = tintOn() && !!artRgb;
+
+    document.body.classList.toggle('tinted', on);
+    if (on) document.body.style.setProperty('--art-rgb', artRgb);
+
+    // the beat flash follows the cover even when a theme keeps the rest of the ui
+    if (artRgb) document.body.style.setProperty('--beat-rgb', artRgb);
+  }
+
   function tintFrom(url, el, prop) {
     var img = new Image();
 
@@ -1293,7 +1574,14 @@ var UI = (function () {
         var col =
           'rgb(' + Math.round(r * k) + ',' + Math.round(g * k) + ',' + Math.round(b * k) + ')';
 
-        if (prop === '--accent-art') setAccent(col);
+        if (prop === '--accent-art') {
+          var found = coverColors(d),
+            art = found.length ? vivid(found[0][0], found[0][1], found[0][2]) : vivid(r, g, b);
+
+          setAccent(col);
+          setArtColor(art);
+          Beat.colors(beatPalette(found, art));
+        }
         else if (prop) el.style.setProperty(prop, col);
         else {
           el.style.setProperty('--tint', col);
@@ -1500,13 +1788,48 @@ var UI = (function () {
     lyr.idx = -2;
   }
 
+  // line switches land on time instead of waiting for the next 250ms tick
+  function scheduleLyric(p, i) {
+    clearTimeout(lyr.timer);
+
+    var t = Playback.state.track,
+      next = lyr.lines[i + 1];
+
+    if (!next || !t || Playback.state.paused) return;
+
+    var wait = next.t - (p + Lyrics.offset(t.uri) + 150);
+
+    if (wait > 400) return;
+
+    lyr.timer = setTimeout(function () {
+      lyricTick(Playback.position());
+    }, Math.max(0, wait));
+  }
+
+  function lyricTops(box) {
+    if (lyr.tops && lyr.tops.length === box.children.length) return lyr.tops;
+
+    lyr.view = box.parentNode.clientHeight;
+    lyr.tops = [];
+    lyr.heights = [];
+
+    for (var k = 0; k < box.children.length; k++) {
+      lyr.tops.push(box.children[k].offsetTop);
+      lyr.heights.push(box.children[k].offsetHeight);
+    }
+
+    return lyr.tops;
+  }
+
   function lyricTick(p) {
     if (!lyr.lines.length) return;
 
     var t = Playback.state.track,
       i = Lyrics.indexAt(lyr.lines, p + Lyrics.offset(t.uri) + 150);
 
+    scheduleLyric(p, i);
     if (i === lyr.idx) return;
+
     lyr.idx = i;
 
     var mini = $('.lyr-mini', els.npv);
@@ -1520,22 +1843,41 @@ var UI = (function () {
     var box = els.player && $('.pl-lines', els.player);
 
     if (box && box.children.length === lyr.lines.length) {
-      var old = $('.ln.on', box);
+      var tops = lyricTops(box),
+        lines = box.children,
+        view = lyr.view,
+        y = i >= 0 ? Math.round(view * 0.38 - tops[i]) : Math.round(view * 0.38);
 
-      if (old) old.classList.remove('on');
-      for (var n = 0; n < box.children.length; n++) box.children[n].classList.toggle('past', n < i);
+      // lines that would be cut by the edges fade out, a mask there is slow to redraw on tvs
+      for (var n = 0; n < lines.length; n++) {
+        var top = tops[n] + y,
+          bottom = top + lyr.heights[n],
+          out = top < 0 || bottom > view;
 
-      var now = box.children[i],
-        view = box.parentNode;
-
-      if (now) now.classList.add('on');
-
-      var y = now
-        ? Math.round(view.clientHeight * 0.38 - now.offsetTop)
-        : Math.round(view.clientHeight * 0.38);
+        lines[n].classList.toggle('past', n < i);
+        lines[n].classList.toggle('on', n === i);
+        lines[n].classList.toggle('out', out);
+        lines[n].classList.toggle('edge', !out && (top < view * 0.15 || bottom > view * 0.85));
+      }
 
       box.style.transform = 'translate3d(0,' + y + 'px,0)';
     }
+  }
+
+  var clockTimer = null;
+
+  var clockText = '';
+
+  function paintClock() {
+    var el = els.player && $('.pl-clock', els.player);
+
+    if (!el || !els.player.classList.contains('show-clock')) return;
+
+    var text = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+    if (text === clockText && el.textContent) return;
+    clockText = text;
+    el.textContent = text;
   }
 
   function prefs() {
@@ -1545,7 +1887,10 @@ var UI = (function () {
       cover: p.cover !== false,
       lyrics: p.lyrics !== false,
       info: p.info !== false,
-      dark: !!p.dark
+      dark: !!p.dark,
+      clock: !!p.clock,
+      beat: !!p.beat,
+      bar: p.bar !== false
     };
   }
 
@@ -1568,8 +1913,8 @@ var UI = (function () {
 
     var L = layer(
       'full player',
-      '<canvas class="pl-bg" width="384" height="216"></canvas><div class="pl-shade"></div>' +
-        '<div class="pl-top"><button class="pill f pl-back">' +
+      '<canvas class="pl-bg" width="384" height="216"></canvas><div class="pl-shade"></div><div class="pl-beats"></div>' +
+        '<div class="pl-clock"></div><div class="pl-top"><button class="pill f pl-back">' +
         Icon('back', 28) +
         '<span>Back</span></button><div class="pl-from"></div><div class="pl-now"><span class="pn-c"></span><span><b class="pn-t"></b><span class="pn-a"></span></span></div>' +
         '<div class="pl-toggles"><button class="tog f t-cover">' +
@@ -1583,19 +1928,35 @@ var UI = (function () {
         '<button class="tog f t-dark">' +
         Icon('moon', 26) +
         '<span>Dark</span></button>' +
+        '<button class="tog f t-beat">' +
+        Icon('music', 26) +
+        '<span>Beat</span></button>' +
+        '<button class="tog f t-clock">' +
+        Icon('clock', 26) +
+        '<span>Clock</span></button>' +
         '<span class="pl-sync"><button class="tog f t-early">Earlier</button><span class="pl-off">0.0s</span><button class="tog f t-late">Later</button></span></div></div>' +
         '<div class="pl-body"><div class="pl-left"><div class="pl-art"></div><div class="pl-meta"><div class="pl-title"></div><div class="pl-artist"></div></div></div>' +
         '<div class="pl-lyrics"><div class="pl-view"><div class="pl-lines"></div></div><div class="pl-empty"></div></div></div>' +
-        '<div class="pl-foot"><div class="pl-ctl"></div><div class="pl-extra"></div></div>',
+        '<div class="pl-foot"><button class="ico-btn f pl-hide">' +
+        Icon('down', 34) +
+        '</button><div class="pl-ctl"></div><div class="pl-extra"></div></div>' +
+        '<button class="ico-btn f pl-show">' +
+        Icon('up', 34) +
+        '</button>',
       {
         onClose: function () {
           els.player = null;
+          Beat.detach();
+          clearInterval(clockTimer);
         }
       }
     );
 
     els.player = L.el;
     setAccent();
+    Beat.attach($('.pl-beats', L.el));
+    clearInterval(clockTimer);
+    clockTimer = setInterval(paintClock, 5000);
     $('.pl-back', L.el).onclick = L.close;
     controls($('.pl-ctl', L.el), true);
 
@@ -1645,6 +2006,25 @@ var UI = (function () {
       toggle('info');
     };
 
+    $('.t-clock', L.el).onclick = function () {
+      toggle('clock');
+    };
+
+    $('.pl-hide', L.el).onclick = function () {
+      toggle('bar');
+      Focus.set($('.pl-show', L.el));
+    };
+
+    $('.pl-show', L.el).onclick = function () {
+      toggle('bar');
+      Focus.set($('.pl-hide', L.el));
+    };
+
+    $('.t-beat', L.el).onclick = function () {
+      toggle('beat');
+      if (prefs().beat) Beat.turnedOn();
+    };
+
     $('.t-early', L.el).onclick = function () {
       nudge(100);
     };
@@ -1688,6 +2068,14 @@ var UI = (function () {
     $('.t-cover', P).classList.toggle('on', p.cover);
     $('.t-lyrics', P).classList.toggle('on', p.lyrics);
     $('.t-dark', P).classList.toggle('on', p.dark);
+    P.classList.toggle('show-clock', p.clock);
+    $('.t-clock', P).classList.toggle('on', p.clock);
+    P.classList.toggle('beat-on', p.beat);
+    P.classList.toggle('foot-hidden', !p.bar);
+    $('.t-beat', P).classList.toggle('on', p.beat);
+    Beat.enable(p.beat);
+    paintClock();
+    lyr.tops = null;
     lyr.idx = -2;
   }
 
@@ -1726,6 +2114,7 @@ var UI = (function () {
       empty = $('.pl-empty', P),
       t = Playback.state.track;
 
+    lyr.tops = null;
     P.classList.remove('lyr-none', 'lyr-plain', 'lyr-loading');
     box.innerHTML = '';
     empty.innerHTML = '';
@@ -1890,11 +2279,10 @@ var UI = (function () {
       prefetchSoon(el);
     });
 
-    Focus.on('scroll', function (p, nearEnd) {
-      if (nearEnd)
-        $$('.tracks', p).forEach(function (l) {
-          if (l.moreAll) l.moreAll();
-        });
+    Focus.on('scroll', function (p) {
+      $$('.tracks', p).forEach(function (l) {
+        if (l.view) l.view(p);
+      });
     });
 
     Focus.on('back', back);
@@ -1909,8 +2297,15 @@ var UI = (function () {
       Playback.skipBy(-10000);
     });
 
-    Focus.on('chup', Playback.next);
-    Focus.on('chdown', Playback.prev);
+    Focus.on('chup', function () {
+      Store.gset('tipChannel', true);
+      Playback.next();
+    });
+
+    Focus.on('chdown', function () {
+      Store.gset('tipChannel', true);
+      Playback.prev();
+    });
 
     Focus.on('yellow', function () {
       openPlayer('lyrics');
@@ -1966,6 +2361,9 @@ var UI = (function () {
     toast: toast,
     addToPlaylist: addToPlaylist,
     openPlayer: openPlayer,
+    syncTint: function () {
+      setArtColor();
+    },
     current: function () {
       return current;
     }

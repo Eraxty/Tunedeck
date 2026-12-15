@@ -37,6 +37,7 @@ var Cat = (function () {
       cover_small: al.images && al.images.length ? al.images[al.images.length - 1].url : '',
       duration: t.duration_ms || 0,
       explicit: !!t.explicit,
+      isrc: (t.external_ids && t.external_ids.isrc) || '',
       src: { source: 'spotify' }
     };
   }
