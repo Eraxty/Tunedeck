@@ -1545,6 +1545,10 @@ var UI = (function () {
       .join(',');
   }
 
+  function syncBadges() {
+    document.body.classList.toggle('no-e', !!Store.get('hideE', false));
+  }
+
   var artRgb = '';
 
   function tintOn() {
@@ -2303,6 +2307,7 @@ var UI = (function () {
     buildTop();
     buildLibrary();
     buildBar();
+    syncBadges();
     Playback.on('track', onTrack);
     Playback.on('state', onState);
     Playback.on('queue', fillNext);
@@ -2429,6 +2434,7 @@ var UI = (function () {
     syncTint: function () {
       setArtColor();
     },
+    syncBadges: syncBadges,
     current: function () {
       return current;
     }

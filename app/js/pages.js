@@ -987,6 +987,25 @@ var Account = (function () {
 
       paintSkip();
 
+      var ex = row(s, 'music', '', '', function () {
+        Playback.skipExplicit(!Playback.skipExplicit());
+        paintExplicit();
+      });
+
+      function paintExplicit() {
+        var on = Playback.skipExplicit();
+
+        ex.querySelector('.t').textContent = 'Explicit songs: ' + (on ? 'skipped' : 'played');
+
+        ex.querySelector('.s').textContent = on
+          ? 'A song marked E is skipped as soon as it starts. Spotify still counts it as played.'
+          : 'Songs marked E play like any other';
+
+        ex.classList.toggle('on', on);
+      }
+
+      paintExplicit();
+
       if (!SpotifyApi.linked())
         row(s, 'music', 'Re-match imported songs', 'Look up playable versions again', function () {
           Library.clearMatches();
@@ -1014,6 +1033,25 @@ var Account = (function () {
       }
 
       paintTint();
+
+      var eb = row(s, 'text', '', '', function () {
+        Store.set('hideE', !Store.get('hideE', false));
+        UI.syncBadges();
+        paintBadge();
+      });
+
+      function paintBadge() {
+        var hidden = Store.get('hideE', false);
+
+        eb.querySelector('.t').textContent = 'E tag on songs: ' + (hidden ? 'hidden' : 'shown');
+
+        eb.querySelector('.s').textContent =
+          'The small E next to explicit songs in lists and the queue';
+
+        eb.classList.toggle('on', !hidden);
+      }
+
+      paintBadge();
     });
 
     section(root, 'About', function (s) {

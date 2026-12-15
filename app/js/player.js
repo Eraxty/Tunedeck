@@ -958,7 +958,7 @@ var Playback = (function () {
   var sleepAt = 0,
     sleepTrack = false,
     sleepTimer = 0,
-    shortSkips = 0;
+    skips = 0;
 
   function sleepLeft() {
     if (sleepTrack) return 'track';
@@ -1000,20 +1000,28 @@ var Playback = (function () {
     return Store.get('skipUnder', 0);
   }
 
+  function skipExplicit(on) {
+    if (on != null) Store.set('skipExplicit', !!on);
+    return !!Store.get('skipExplicit', false);
+  }
+
   on('track', function (t) {
     if (sleepTrack && t) return fallAsleep();
+    if (!t || t.episode) return;
 
-    var under = skipUnder();
+    var under = skipUnder(),
+      tooShort = !!under && !!t.duration && t.duration < under,
+      explicit = skipExplicit() && !!t.explicit;
 
-    if (!under || !t || t.episode || !t.duration || t.duration >= under) {
-      shortSkips = 0;
+    if (!tooShort && !explicit) {
+      skips = 0;
       return;
     }
 
-    // a run of short songs shouldn't skip the whole queue away
-    if (shortSkips++ > 4) return;
+    // a run of skips shouldn't take the whole queue away
+    if (skips++ > 4) return;
 
-    Log.add('skip short', t.name, t.duration);
+    Log.add('skip', explicit ? 'explicit' : 'short', t.name);
     doNext();
   });
 
@@ -1252,6 +1260,7 @@ var Playback = (function () {
     sleep: setSleep,
     sleepLeft: sleepLeft,
     skipUnder: skipUnder,
+    skipExplicit: skipExplicit,
     spotify: function () {
       return { status: sp.status, error: sp.error, device: sp.device };
     },

@@ -1008,6 +1008,9 @@ h3 {
   color: var(--spice-main);
   vertical-align: 2px;
 }
+.no-e .ex {
+  display: none;
+}
 .ta {
   font-size: 18px;
   color: var(--spice-subtext);

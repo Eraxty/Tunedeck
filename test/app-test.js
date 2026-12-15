@@ -949,6 +949,64 @@ const FREE_PROFILE = {
     await ctx.close();
   });
 
+  await test('explicit songs can be skipped, and the E tag hidden', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+
+    const songs = [audius('a1', 'Rude One'), audius('a2', 'Clean One')];
+
+    songs[0].explicit = true;
+
+    const played = await page.evaluate(list => {
+      Playback.skipExplicit(true);
+      Playback.play(list, 0, { name: 'Album' });
+
+      return new Promise(done => setTimeout(() => done(Playback.state.track.name), 600));
+    }, songs);
+
+    eq(played, 'Clean One', 'skipped the explicit song');
+
+    const stays = await page.evaluate(list => {
+      Playback.skipExplicit(false);
+      Playback.play(list, 0, { name: 'Album' });
+
+      return new Promise(done => setTimeout(() => done(Playback.state.track.name), 600));
+    }, songs);
+
+    eq(stays, 'Rude One', 'plays it when the setting is off');
+
+    const tag = await page.evaluate(list => {
+      Playback.play(list, 0, { name: 'Album' });
+      UI.go('queue');
+
+      return new Promise(done =>
+        setTimeout(() => {
+          const badge = document.querySelector('.tracks .ex');
+
+          done({
+            there: !!badge,
+            shown: !!badge && getComputedStyle(badge).display !== 'none'
+          });
+        }, 900)
+      );
+    }, songs);
+
+    ok(tag.there && tag.shown, 'E tag shows by default');
+
+    const hidden = await page.evaluate(() => {
+      Store.set('hideE', true);
+      UI.syncBadges();
+
+      const badge = document.querySelector('.tracks .ex');
+
+      return getComputedStyle(badge).display;
+    });
+
+    eq(hidden, 'none', 'E tag hidden when the setting is on');
+    await ctx.close();
+  });
+
   await test('the queue page says how much time is left', async () => {
     const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
 
