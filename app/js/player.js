@@ -1005,15 +1005,22 @@ var Playback = (function () {
     return !!Store.get('skipExplicit', false);
   }
 
+  function filters() {
+    return { explicit: skipExplicit(), under: skipUnder() };
+  }
+
+  // songs are left out before playing; this is the net for ones spotify queues itself
+  function allowed(t, f) {
+    if (!t || t.episode) return true;
+    if (f.explicit && t.explicit) return false;
+    return !(f.under && t.duration && t.duration < f.under);
+  }
+
   on('track', function (t) {
     if (sleepTrack && t) return fallAsleep();
     if (!t || t.episode) return;
 
-    var under = skipUnder(),
-      tooShort = !!under && !!t.duration && t.duration < under,
-      explicit = skipExplicit() && !!t.explicit;
-
-    if (!tooShort && !explicit) {
+    if (allowed(t, filters())) {
       skips = 0;
       return;
     }
@@ -1021,7 +1028,7 @@ var Playback = (function () {
     // a run of skips shouldn't take the whole queue away
     if (skips++ > 4) return;
 
-    Log.add('skip', explicit ? 'explicit' : 'short', t.name);
+    Log.add('skip', t.explicit ? 'explicit' : 'short', t.name);
     doNext();
   });
 
@@ -1138,12 +1145,30 @@ var Playback = (function () {
     pending = null;
     context = ctx || null;
 
-    var list = tracks.filter(function (t) {
+    var f = filters(),
+      all = tracks.filter(function (t) {
         return t && t.src;
+      });
+
+    var list = all.filter(function (t) {
+        return allowed(t, f);
       }),
-      first = tracks[start || 0] || list[0],
+      skipped = all.length - list.length,
       shuf = state.shuffle;
 
+    if (all.length && !list.length) {
+      emit('error', { track: null, message: 'Every song here is one you asked to skip' });
+      return;
+    }
+
+    // start where they picked, or at the first song after it they allow
+    var first = null;
+
+    for (var n = start || 0; n < all.length && !first; n++) {
+      if (allowed(all[n], f)) first = all[n];
+    }
+
+    if (!first) first = list[0];
     if (!first) return;
     if (shuf && start == null) first = list[Math.floor(Math.random() * list.length)];
 
@@ -1160,7 +1185,8 @@ var Playback = (function () {
           return t.uri;
         };
 
-      if (ctx && ctx.uri && /^spotify:(album|playlist|artist):/.test(ctx.uri))
+      // handing spotify the whole album would play the songs we just left out
+      if (!skipped && ctx && ctx.uri && /^spotify:(album|playlist|artist):/.test(ctx.uri))
         body =
           start == null && !shuf
             ? { context_uri: ctx.uri }

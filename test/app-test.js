@@ -922,7 +922,7 @@ const FREE_PROFILE = {
       return new Promise(done => setTimeout(() => done(Playback.state.track.name), 600));
     }, songs);
 
-    eq(played, 'Real Song', 'skipped the skit');
+    eq(played, 'Real Song', 'left the skit out');
     eq(await page.evaluate(() => Store.get('skipUnder')), 30000, 'threshold kept');
 
     await page.evaluate(() => Playback.skipUnder(0));
@@ -958,14 +958,21 @@ const FREE_PROFILE = {
 
     songs[0].explicit = true;
 
+    // it must never start, not start and then get skipped
     const played = await page.evaluate(list => {
+      const seen = [];
+
+      Playback.on('track', t => t && seen.push(t.name));
       Playback.skipExplicit(true);
       Playback.play(list, 0, { name: 'Album' });
 
-      return new Promise(done => setTimeout(() => done(Playback.state.track.name), 600));
+      return new Promise(done =>
+        setTimeout(() => done({ now: Playback.state.track.name, seen: seen }), 600)
+      );
     }, songs);
 
-    eq(played, 'Clean One', 'skipped the explicit song');
+    eq(played.now, 'Clean One', 'left the explicit song out');
+    eq(played.seen.join(), 'Clean One', 'the explicit one never played at all');
 
     const stays = await page.evaluate(list => {
       Playback.skipExplicit(false);
@@ -984,26 +991,22 @@ const FREE_PROFILE = {
         setTimeout(() => {
           const badge = document.querySelector('.tracks .ex');
 
-          done({
-            there: !!badge,
-            shown: !!badge && getComputedStyle(badge).display !== 'none'
-          });
+          done({ there: !!badge, display: badge && getComputedStyle(badge).display });
         }, 900)
       );
     }, songs);
 
-    ok(tag.there && tag.shown, 'E tag shows by default');
+    ok(tag.there, 'the badge is in the list');
+    eq(tag.display, 'none', 'E tag hidden by default');
 
-    const hidden = await page.evaluate(() => {
-      Store.set('hideE', true);
+    const shown = await page.evaluate(() => {
+      Store.set('hideE', false);
       UI.syncBadges();
 
-      const badge = document.querySelector('.tracks .ex');
-
-      return getComputedStyle(badge).display;
+      return getComputedStyle(document.querySelector('.tracks .ex')).display;
     });
 
-    eq(hidden, 'none', 'E tag hidden when the setting is on');
+    ok(shown !== 'none', 'and shown once turned on');
     await ctx.close();
   });
 

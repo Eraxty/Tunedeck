@@ -998,7 +998,7 @@ var Account = (function () {
         ex.querySelector('.t').textContent = 'Explicit songs: ' + (on ? 'skipped' : 'played');
 
         ex.querySelector('.s').textContent = on
-          ? 'A song marked E is skipped as soon as it starts. Spotify still counts it as played.'
+          ? 'Songs marked E are left out when an album, playlist or search starts playing, so none of it is heard'
           : 'Songs marked E play like any other';
 
         ex.classList.toggle('on', on);
@@ -1035,13 +1035,13 @@ var Account = (function () {
       paintTint();
 
       var eb = row(s, 'text', '', '', function () {
-        Store.set('hideE', !Store.get('hideE', false));
+        Store.set('hideE', !Store.get('hideE', true));
         UI.syncBadges();
         paintBadge();
       });
 
       function paintBadge() {
-        var hidden = Store.get('hideE', false);
+        var hidden = Store.get('hideE', true);
 
         eb.querySelector('.t').textContent = 'E tag on songs: ' + (hidden ? 'hidden' : 'shown');
 

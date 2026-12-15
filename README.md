@@ -55,7 +55,7 @@ and I love OSS
 - Like songs and add them to your playlist from the player
 - Sleep timer: stop the music after 15, 30, 45 or 60 minutes, or at the end of the song you are on
 - Skip very short songs, so skits and interludes do not interrupt an album
-- Skip songs marked explicit, or keep them and hide the little E next to the title
+- Leave out songs marked explicit, and show or hide the little E next to the title
 - Queue page shows how much time is left in the queue
 
 ### Designed for the remote

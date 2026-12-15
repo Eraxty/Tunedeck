@@ -1546,7 +1546,7 @@ var UI = (function () {
   }
 
   function syncBadges() {
-    document.body.classList.toggle('no-e', !!Store.get('hideE', false));
+    document.body.classList.toggle('no-e', !!Store.get('hideE', true));
   }
 
   var artRgb = '';
