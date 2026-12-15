@@ -178,12 +178,15 @@ var Playback = (function () {
   }
 
   window.addEventListener('message', function (e) {
-    if (e.data && e.data.tunedeck === 'frame') Log.add('frame', e.data.line);
+    if (!e.data) return;
+
+    if (e.data.tunedeck === 'frame') Log.add('frame', e.data.line);
+    else if (e.data.tunedeck === 'volume') frameVolume();
   });
 
-  function switchFrame() {
-    Log.add('sdk frame', 'early error, switching to own frame');
-    writeKey(FRAME_KEY, 'own');
+  function switchFrame(key) {
+    Log.add('sdk frame', 'early error, switching to ' + (key === 'own' ? 'own frame' : 'spotify frame'));
+    writeKey(FRAME_KEY, key);
     writeKey(REPLAY_KEY, '1');
 
     emit('error', {
@@ -217,7 +220,13 @@ var Playback = (function () {
     earlyErrors++;
 
     if (!ownFrame && !readKey(FRAME_KEY)) {
-      switchFrame();
+      switchFrame('own');
+      return true;
+    }
+
+    // own frame was only there for tv volume, go back to spotify's
+    if (ownFrame && earlyErrors >= 2 && !needsOwnFrame() && readKey(FRAME_KEY) !== 'own') {
+      switchFrame('tried');
       return true;
     }
 
@@ -263,7 +272,7 @@ var Playback = (function () {
 
         var p = new window.Spotify.Player({
           name: CFG.deviceName,
-          volume: 0.8,
+          volume: window.tunedeckTvVolume ? 0.5 : 0.8,
           getOAuthToken: function (cb) {
             SpotifyApi.token().then(cb, function (e) {
               Log.add('token fail', e.message);
@@ -280,6 +289,7 @@ var Playback = (function () {
           Log.add('sdk ready', d.device_id);
           emit('engine', sp);
           resolve(d.device_id);
+          tvStart();
         });
 
         p.addListener('not_ready', function (d) {
@@ -330,7 +340,11 @@ var Playback = (function () {
 
       s.src = 'https://sdk.scdn.co/spotify-player.js';
 
-      if (needsOwnFrame() || readKey(FRAME_KEY) === 'own') useOwnFrame();
+      var frameKey = readKey(FRAME_KEY);
+
+      if (needsOwnFrame() || frameKey === 'own' || (tvVolumeOn() && frameKey !== 'tried')) useOwnFrame();
+
+      window.tunedeckTvVolume = ownFrame && tvVolumeOn();
 
       s.onerror = function () {
         document.createElement = makeElement;
@@ -697,6 +711,112 @@ var Playback = (function () {
     if (isSp()) {
       if (sp.player) sp.player.setVolume(Math.max(0.0001, v));
     } else au().volume = v;
+  }
+
+  // the spotify app's volume slider moves the tv volume, our own audio stays at full
+  var tv = {
+      started: false,
+      known: null,
+      steps: 0,
+      busy: false
+    },
+    lunaCalls = [];
+
+  function tvVolumeOn() {
+    return Store.gget('tvVolume', true) && typeof PalmServiceBridge !== 'undefined';
+  }
+
+  function luna(uri, params, done) {
+    var b = new PalmServiceBridge();
+
+    lunaCalls.push(b);
+
+    b.onservicecallback = function (msg) {
+      var j = {};
+
+      if (!params.subscribe) lunaCalls.splice(lunaCalls.indexOf(b), 1);
+
+      try {
+        j = JSON.parse(msg);
+      } catch (e) {}
+
+      done(j);
+    };
+
+    b.call(uri, JSON.stringify(params));
+  }
+
+  function tvStep() {
+    if (tv.busy || !tv.steps) return;
+
+    var up = tv.steps > 0;
+
+    tv.steps += up ? -1 : 1;
+    tv.busy = true;
+
+    luna('luna://com.webos.audio/' + (up ? 'volumeUp' : 'volumeDown'), {}, function (j) {
+      tv.busy = false;
+
+      if (j.returnValue === false) {
+        Log.add('tv volume fail', j.errorText || '');
+        tv.steps = 0;
+        return;
+      }
+
+      tvStep();
+    });
+  }
+
+  function setKnown(v) {
+    tv.known = v;
+    if (sp.player) sp.player.setVolume(Math.max(0.0001, v));
+  }
+
+  function frameVolume() {
+    if (!window.tunedeckTvVolume || tv.known === null || !sp.player) return;
+
+    sp.player.getVolume().then(function (v) {
+      if (v == null || tv.known === null) return;
+
+      var steps = Math.round((v - tv.known) * 100);
+
+      if (!steps) return;
+
+      tv.known = v;
+      tv.steps += steps;
+      tvStep();
+    });
+  }
+
+  function tvStart() {
+    if (tv.started || !window.tunedeckTvVolume) return;
+    tv.started = true;
+
+    luna('luna://com.webos.audio/getVolume', { subscribe: true }, function (j) {
+      var level = j.volume;
+
+      if (level == null && j.volumeStatus) level = j.volumeStatus.volume;
+
+      if (typeof level !== 'number') {
+        if (j.returnValue === false) Log.add('tv volume read fail', j.errorText || '');
+        return;
+      }
+
+      // our own steps are still going out
+      if (tv.steps || tv.busy) return;
+
+      if (tv.known === null) Log.add('tv volume', level);
+      if (tv.known === null || Math.abs(level / 100 - tv.known) > 0.005) setKnown(level / 100);
+    });
+
+    // no reading from the tv, start from wherever spotify is
+    setTimeout(function () {
+      if (tv.known !== null || !sp.player) return;
+
+      sp.player.getVolume().then(function (v) {
+        if (tv.known === null && v != null) tv.known = v;
+      });
+    }, 3000);
   }
 
   setInterval(function () {
@@ -1109,6 +1229,31 @@ var Playback = (function () {
       }
 
       return baseVol;
+    },
+    tvVolume: function (on) {
+      if (on != null) {
+        Store.gset('tvVolume', !!on);
+
+        if (!ownFrame) return tvVolumeOn();
+
+        window.tunedeckTvVolume = tvVolumeOn();
+
+        if (sp.player) {
+          sp.player.getVolume().then(function (v) {
+            if (v == null) return;
+
+            if (window.tunedeckTvVolume) setKnown(v);
+            else sp.player.setVolume(Math.max(0.0001, v));
+          });
+        }
+
+        tvStart();
+      }
+
+      return tvVolumeOn();
+    },
+    tvVolumeActive: function () {
+      return !!window.tunedeckTvVolume;
     },
     eightD: function (on) {
       if (on != null) setEightD(on);

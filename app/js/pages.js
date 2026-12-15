@@ -738,6 +738,26 @@ var Account = (function () {
           }
         );
 
+        var tvv = row(s, 'volume', '', '', function () {
+          Playback.tvVolume(!Playback.tvVolume());
+          paintTvVolume();
+        });
+
+        function paintTvVolume() {
+          var on = Playback.tvVolume();
+
+          tvv.querySelector('.t').textContent = 'Spotify app controls the TV volume: ' + (on ? 'on' : 'off');
+
+          tvv.querySelector('.s').textContent =
+            on && st.status === 'ready' && !Playback.tvVolumeActive()
+              ? 'Restart TuneDeck to use it'
+              : 'The volume slider in the Spotify app changes the TV volume (and soundbars over HDMI CEC). TuneDeck itself stays at full volume.';
+
+          tvv.classList.toggle('on', on);
+        }
+
+        paintTvVolume();
+
         row(
           s,
           'close',

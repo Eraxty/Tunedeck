@@ -937,6 +937,208 @@ const FREE_PROFILE = {
     await ctx.close();
   });
 
+  await test('the Spotify app volume slider moves the TV volume, TuneDeck stays at full', async () => {
+    const seed = {
+      'g:profiles': [{ id: 'u1', name: 'Tester', color: '#1ed760', created: 1, spotify: true }],
+      'g:lastProfile': 'u1',
+      'p:u1:spotify': { refresh_token: 'RT', clientId: KEY, linkedAt: 1 }
+    };
+
+    const fakeSdk = `(function () {
+      var frame = document.createElement('iframe'),
+        refs = {},
+        next = 1,
+        loaded;
+
+      var frameLoaded = new Promise(function (resolve) {
+        loaded = resolve;
+      });
+
+      frame.src = 'https://sdk.scdn.co/embedded/index.html';
+      document.body.appendChild(frame);
+
+      function send(m) {
+        frame.contentWindow.postMessage(m, 'https://sdk.scdn.co');
+      }
+
+      window.addEventListener('message', function (e) {
+        var d = e.data;
+
+        if (!d || !d.fake) return;
+        if (d.fake === 'loaded') loaded();
+
+        if (d.fake === 'volume' && refs[d.ref]) {
+          refs[d.ref](d.volume);
+          delete refs[d.ref];
+        }
+      });
+
+      function Player(o) {
+        this.o = o;
+        this.on = {};
+      }
+
+      Player.prototype.addListener = function (name, fn) {
+        this.on[name] = fn;
+      };
+
+      Player.prototype.connect = function () {
+        var self = this;
+
+        frameLoaded.then(function () {
+          send({ fake: 'set', volume: self.o.volume });
+          self.on.ready({ device_id: 'dev1' });
+        });
+
+        return Promise.resolve(true);
+      };
+
+      Player.prototype.setVolume = function (v) {
+        send({ fake: 'set', volume: v });
+        return Promise.resolve();
+      };
+
+      Player.prototype.getVolume = function () {
+        var ref = next++;
+
+        send({ fake: 'get', ref: ref });
+
+        return new Promise(function (resolve) {
+          refs[ref] = resolve;
+        });
+      };
+
+      window.Spotify = { Player: Player };
+      window.onSpotifyWebPlaybackSDKReady();
+    })();`;
+
+    const fakeFrame = `(function () {
+      var audio = document.createElement('audio'),
+        logical = 1,
+        reported = [];
+
+      document.body.appendChild(audio);
+
+      audio.addEventListener('volumechange', function () {
+        reported.push(logical);
+      });
+
+      function set(v) {
+        logical = v;
+        audio.volume = v;
+      }
+
+      window.addEventListener('message', function (e) {
+        var d = e.data;
+
+        if (!d || !d.fake) return;
+        if (d.fake === 'set') set(d.volume);
+        if (d.fake === 'get') parent.postMessage({ fake: 'volume', ref: d.ref, volume: logical }, '*');
+      });
+
+      window.fakeRemote = set;
+      window.fakeAudio = audio;
+
+      window.fakeLogical = function () {
+        return logical;
+      };
+
+      window.fakeReported = function () {
+        return reported[reported.length - 1];
+      };
+
+      parent.postMessage({ fake: 'loaded' }, '*');
+    })();`;
+
+    const { ctx, page } = await newPage(browser, { seed });
+
+    await ctx.route('https://sdk.scdn.co/spotify-player.js', r =>
+      r.fulfill({ status: 200, contentType: 'text/javascript', body: fakeSdk })
+    );
+
+    await ctx.route('https://sdk.scdn.co/embedded/index.js', r =>
+      r.fulfill({ status: 200, contentType: 'text/javascript', body: fakeFrame })
+    );
+
+    await page.waitForFunction(() => window.Playback);
+
+    await page.evaluate(() => {
+      var Bridge = window.PalmServiceBridge;
+
+      window.tvCalls = [];
+
+      window.PalmServiceBridge = function () {
+        Bridge.call(this);
+      };
+
+      PalmServiceBridge.prototype = Object.create(Bridge.prototype);
+
+      PalmServiceBridge.prototype.call = function (uri, params) {
+        if (uri.indexOf('luna://com.webos.audio/') !== 0) return Bridge.prototype.call.apply(this, arguments);
+
+        var self = this,
+          method = uri.split('/').pop();
+
+        tvCalls.push(method);
+
+        if (method === 'getVolume') {
+          window.tvVolume = function (v) {
+            self.onservicecallback(JSON.stringify({ returnValue: true, subscribed: true, volume: v }));
+          };
+
+          setTimeout(function () {
+            tvVolume(30);
+          });
+
+          return;
+        }
+
+        setTimeout(function () {
+          self.onservicecallback('{"returnValue":true}');
+        });
+      };
+
+      Playback.initSpotify();
+    });
+
+    const inFrame = fn =>
+      page.evaluate(fn => {
+        var el = document.querySelector('iframe'),
+          w = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow').get.call(el),
+          real = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume').get;
+
+        return new Function('w', 'real', 'return (' + fn + ')(w, real)')(w, real);
+      }, String(fn));
+
+    const count = m => page.evaluate(m => tvCalls.filter(c => c === m).length, m);
+
+    await until(() => page.evaluate(() => Playback.spotify().status === 'ready'), 'sdk ready');
+    await until(() => inFrame(w => w.fakeLogical() === 0.3), 'phone slider synced to the TV volume');
+    eq(await inFrame((w, real) => real.call(w.fakeAudio)), 1, 'TuneDeck audio at full');
+    await until(() => inFrame(w => w.fakeReported() === 0.3), 'Spotify told about the synced volume');
+
+    await inFrame(w => w.fakeRemote(0.35));
+    await until(async () => (await count('volumeUp')) === 5, '5 steps up');
+    await until(() => inFrame(w => w.fakeReported() === 0.35), 'Spotify told about the new volume');
+
+    await inFrame(w => w.fakeRemote(0.32));
+    await until(async () => (await count('volumeDown')) === 3, '3 steps down');
+    eq(await inFrame((w, real) => real.call(w.fakeAudio)), 1, 'still at full');
+
+    await page.evaluate(() => tvVolume(50));
+    await until(() => inFrame(w => w.fakeLogical() === 0.5), 'TV remote change shows on the phone slider');
+    await sleep(300);
+    eq((await count('volumeUp')) + (await count('volumeDown')), 8, 'no echo back to the TV');
+
+    await page.evaluate(() => Playback.tvVolume(false));
+    await inFrame(w => w.fakeRemote(0.2));
+    await sleep(300);
+    eq(await count('volumeDown'), 3, 'switched off: TV left alone');
+    eq(await inFrame((w, real) => Math.round(real.call(w.fakeAudio) * 100)), 20, 'switched off: TuneDeck volume follows');
+
+    await ctx.close();
+  });
+
   await browser.close();
   bridge.kill();
   console.log(failed ? failed + ' of ' + count + ' FAILED' : 'all ' + count + ' passed');

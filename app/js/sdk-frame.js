@@ -201,6 +201,48 @@
     return open.apply(xhr, arguments);
   };
 
+  function tvVolume() {
+    try {
+      return !!parent.tunedeckTvVolume;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // spotify puts its volume on the media element. keep it at full and let the tv do the volume
+  var volume = window.HTMLMediaElement && Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume');
+
+  if (volume && volume.set) {
+    Object.defineProperty(HTMLMediaElement.prototype, 'volume', {
+      configurable: true,
+      get: function () {
+        if (tvVolume() && this.tunedeckVolume != null) return this.tunedeckVolume;
+        return volume.get.call(this);
+      },
+      set: function (v) {
+        if (!tvVolume()) {
+          this.tunedeckVolume = null;
+          volume.set.call(this, v);
+          return;
+        }
+
+        var el = this;
+
+        el.tunedeckVolume = v;
+        volume.set.call(el, 1);
+
+        // the real volume didn't change, but spotify only reports a new volume on volumechange
+        setTimeout(function () {
+          el.dispatchEvent(new Event('volumechange'));
+        }, 0);
+
+        try {
+          parent.postMessage({ tunedeck: 'volume' }, '*');
+        } catch (e) {}
+      }
+    });
+  }
+
   ['warn', 'error'].forEach(function (level) {
     var original = console[level];
 
