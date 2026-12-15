@@ -922,6 +922,71 @@ var Account = (function () {
 
       paintFade();
 
+      var SLEEPS = [0, 15, 30, 45, 60, 'track'],
+        si = 0;
+
+      var sl = row(s, 'clock', '', '', function () {
+        si = (si + 1) % SLEEPS.length;
+
+        var v = SLEEPS[si];
+
+        Playback.sleep(v === 'track' ? 'track' : v * 60000);
+        paintSleep();
+      });
+
+      function paintSleep() {
+        var left = Playback.sleepLeft();
+
+        sl.querySelector('.t').textContent =
+          'Sleep timer: ' +
+          (left === 'track'
+            ? 'stops after this song'
+            : left
+              ? Math.ceil(left / 60000) + ' minutes left'
+              : 'off');
+
+        sl.querySelector('.s').textContent =
+          'Select to change: 15, 30, 45 or 60 minutes, after this song, then off.';
+
+        sl.classList.toggle('on', !!left);
+      }
+
+      paintSleep();
+
+      var ticker = setInterval(paintSleep, 20000);
+
+      root._cleanup = function () {
+        clearInterval(ticker);
+      };
+
+      var UNDER = [0, 30000, 45000, 60000, 90000];
+      var sk = row(s, 'music', '', '', function () {});
+
+      function paintSkip() {
+        var ms = Playback.skipUnder();
+
+        sk.querySelector('.t').textContent =
+          'Skip very short songs: ' + (ms ? 'under ' + ms / 1000 + ' seconds' : 'off');
+
+        sk.querySelector('.s').textContent =
+          'Press left or right. Skits, intros and interludes get skipped as they come up.';
+
+        sk.classList.toggle('on', !!ms);
+      }
+
+      sk._key = function (k) {
+        if (k !== 'left' && k !== 'right') return false;
+
+        var i = UNDER.indexOf(Playback.skipUnder());
+
+        if (i < 0) i = 0;
+        Playback.skipUnder(UNDER[Math.max(0, Math.min(UNDER.length - 1, i + (k === 'left' ? -1 : 1)))]);
+        paintSkip();
+        return true;
+      };
+
+      paintSkip();
+
       if (!SpotifyApi.linked())
         row(s, 'music', 'Re-match imported songs', 'Look up playable versions again', function () {
           Library.clearMatches();

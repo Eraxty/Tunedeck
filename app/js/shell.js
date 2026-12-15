@@ -2324,6 +2324,10 @@ var UI = (function () {
       toast(e.message + (e.track ? ': ' + e.track.name : ''));
     });
 
+    Playback.on('sleep', function () {
+      toast('Sleep timer: stopped the music');
+    });
+
     Playback.on('engine', function (sp) {
       if (sp.status === 'error') toast(sp.error);
     });

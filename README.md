@@ -53,6 +53,9 @@ and I love OSS
 - Shuffle and repeat as it works in Spotify
 - Turn off the TV and come back later, your last song is still there paused at the same spot, just press play
 - Like songs and add them to your playlist from the player
+- Sleep timer: stop the music after 15, 30, 45 or 60 minutes, or at the end of the song you are on
+- Skip very short songs, so skits and interludes do not interrupt an album
+- Queue page shows how much time is left in the queue
 
 ### Designed for the remote
 

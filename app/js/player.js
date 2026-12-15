@@ -937,6 +937,86 @@ var Playback = (function () {
     return { pos: t.played ? 0 : t.resume_ms || 0, played: !!t.played, dur: d };
   }
 
+  function doPause() {
+    if (pending) return;
+
+    if (isSp()) sp.player && sp.player.pause();
+    else {
+      endCrossfade();
+      au().pause();
+    }
+  }
+
+  function doNext() {
+    if (pending) return startPending(1);
+
+    if (isSp()) sp.player && sp.player.nextTrack();
+    else auStep(1, false);
+  }
+
+  // sleep timer and skipping skits, rebuilt from the spicetify extensions in THIRD_PARTY_NOTICES.md
+  var sleepAt = 0,
+    sleepTrack = false,
+    sleepTimer = 0,
+    shortSkips = 0;
+
+  function sleepLeft() {
+    if (sleepTrack) return 'track';
+    return sleepAt ? Math.max(0, sleepAt - Date.now()) : 0;
+  }
+
+  function clearSleep() {
+    clearInterval(sleepTimer);
+    sleepTimer = 0;
+    sleepAt = 0;
+    sleepTrack = false;
+  }
+
+  function fallAsleep() {
+    clearSleep();
+    doPause();
+    emit('sleep');
+  }
+
+  // nothing ticks unless the timer is set
+  function setSleep(ms) {
+    clearSleep();
+
+    if (ms === 'track') {
+      sleepTrack = true;
+      return;
+    }
+
+    if (!ms) return;
+    sleepAt = Date.now() + ms;
+
+    sleepTimer = setInterval(function () {
+      if (Date.now() >= sleepAt) fallAsleep();
+    }, 1000);
+  }
+
+  function skipUnder(ms) {
+    if (ms != null) Store.set('skipUnder', ms);
+    return Store.get('skipUnder', 0);
+  }
+
+  on('track', function (t) {
+    if (sleepTrack && t) return fallAsleep();
+
+    var under = skipUnder();
+
+    if (!under || !t || t.episode || !t.duration || t.duration >= under) {
+      shortSkips = 0;
+      return;
+    }
+
+    // a run of short songs shouldn't skip the whole queue away
+    if (shortSkips++ > 4) return;
+
+    Log.add('skip short', t.name, t.duration);
+    doNext();
+  });
+
   function saveSoon() {
     if (!saveTimer) saveTimer = setTimeout(save, 1500);
   }
@@ -1169,6 +1249,9 @@ var Playback = (function () {
     position: position,
     episodePos: episodePos,
     initSpotify: spInit,
+    sleep: setSleep,
+    sleepLeft: sleepLeft,
+    skipUnder: skipUnder,
     spotify: function () {
       return { status: sp.status, error: sp.error, device: sp.device };
     },
@@ -1190,21 +1273,8 @@ var Playback = (function () {
       if (isSp()) sp.player && sp.player.resume();
       else au().play();
     },
-    pause: function () {
-      if (pending) return;
-
-      if (isSp()) sp.player && sp.player.pause();
-      else {
-        endCrossfade();
-        au().pause();
-      }
-    },
-    next: function () {
-      if (pending) return startPending(1);
-
-      if (isSp()) sp.player && sp.player.nextTrack();
-      else auStep(1, false);
-    },
+    pause: doPause,
+    next: doNext,
     prev: function () {
       if (pending) {
         if (pending.pos > 4000) return seek(0);

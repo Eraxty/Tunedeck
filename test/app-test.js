@@ -905,6 +905,75 @@ const FREE_PROFILE = {
     await ctx.close();
   });
 
+  await test('the sleep timer stops the music, and short songs get skipped', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+
+    const songs = [audius('a1', 'Skit'), audius('a2', 'Real Song'), audius('a3', 'Another')];
+
+    songs[0].duration = 20000;
+
+    // a short first song is skipped, the full-length one plays
+    const played = await page.evaluate(list => {
+      Playback.skipUnder(30000);
+      Playback.play(list, 0, { name: 'Album' });
+
+      return new Promise(done => setTimeout(() => done(Playback.state.track.name), 600));
+    }, songs);
+
+    eq(played, 'Real Song', 'skipped the skit');
+    eq(await page.evaluate(() => Store.get('skipUnder')), 30000, 'threshold kept');
+
+    await page.evaluate(() => Playback.skipUnder(0));
+
+    // the timer runs on the clock, so a tiny one proves it fires and pauses
+    const slept = await page.evaluate(
+      () =>
+        new Promise(done => {
+          Playback.on('sleep', () => done({ left: Playback.sleepLeft() }));
+          Playback.sleep(1200);
+        })
+    );
+
+    eq(slept.left, 0, 'timer cleared after it fires');
+
+    // the audio element reports the pause a moment later
+    await until(() => page.evaluate(() => Playback.state.paused), 'music paused');
+
+    await page.evaluate(() => Playback.sleep('track'));
+    eq(await page.evaluate(() => Playback.sleepLeft()), 'track', 'can stop after this song');
+
+    await page.evaluate(() => Playback.sleep(0));
+    eq(await page.evaluate(() => Playback.sleepLeft()), 0, 'and off again');
+    await ctx.close();
+  });
+
+  await test('the queue page says how much time is left', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+
+    await page.evaluate(list => {
+      Playback.play(list, 0, { name: 'Album' });
+      UI.go('queue');
+    }, [audius('a1', 'One'), audius('a2', 'Two'), audius('a3', 'Three')]);
+
+    const head = await until(
+      () =>
+        page.evaluate(() => {
+          const hs = [].slice.call(document.querySelectorAll('.sub-h'));
+
+          return hs.map(h => h.textContent).filter(t => /Next up/.test(t))[0] || null;
+        }),
+      'queue header'
+    );
+
+    // two 90s songs still to come, plus what is left of the one playing
+    ok(/· 2 songs · \d+:\d\d left$/.test(head), 'header: ' + head);
+    await ctx.close();
+  });
+
   await test('lyrics with word timings show as plain lines, without <mm:ss> tags', async () => {
     const seed = Object.assign({}, FREE_PROFILE, {
       'p:u1:resume': {

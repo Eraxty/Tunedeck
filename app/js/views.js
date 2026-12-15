@@ -1344,6 +1344,10 @@
       var rest = q.slice(cur + 1);
 
       if (rest.length) {
+        var left = rest.reduce(function (n, t) {
+          return n + (t.duration || 0);
+        }, Math.max(0, Playback.duration() - Playback.position()));
+
         body.appendChild(
           h(
             'h2',
@@ -1354,7 +1358,9 @@
                 : '') +
               ' · ' +
               rest.length +
-              ' songs'
+              ' songs · ' +
+              UI.fmt(left) +
+              ' left'
           )
         );
 
