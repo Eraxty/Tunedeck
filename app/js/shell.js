@@ -445,6 +445,18 @@ var UI = (function () {
 
       r.appendChild(b);
 
+      if (opts.onUp) {
+        var up = h('button', 'ico-btn up-btn f', Icon('up', 26));
+
+        up.setAttribute('data-tip', 'Move up');
+
+        up.onclick = function () {
+          opts.onUp(b._i);
+        };
+
+        r.appendChild(up);
+      }
+
       if (t.src && !opts.noLike) {
         var like = h('button', 'ico-btn f like-' + i),
           add = h('button', 'ico-btn f', Icon('plus', 26));
@@ -502,6 +514,25 @@ var UI = (function () {
     list.mark = function (i, missing) {
       marked[i] = missing;
       if (rows[i]) rows[i].classList.toggle('missing', missing);
+    };
+
+    // move one song up, rebuilding only the two rows it touches
+    list.swapUp = function (i) {
+      if (i < 1 || !tracks[i] || !rows[i] || !rows[i - 1]) return null;
+
+      var moved = tracks[i];
+
+      tracks[i] = tracks[i - 1];
+      tracks[i - 1] = moved;
+
+      var anchor = rows[i].nextSibling;
+
+      drop(i - 1);
+      drop(i);
+      list.insertBefore(build(i - 1, i + 1), anchor);
+      lazy(list);
+      markPlaying();
+      return rows[i - 1];
     };
 
     list.focusIndex = function (i) {
@@ -757,14 +788,28 @@ var UI = (function () {
   function addToPlaylist(t) {
     var d = layer(
       'dialog-layer',
-      '<div class="dialog"><h2>Add to playlist</h2><div class="dlist vs"><div class="in"></div></div></div>'
+      '<div class="dialog"><h2>Add to</h2><div class="dlist vs"><div class="in"></div></div></div>'
     );
 
     var list = $('.dlist .in', d.el);
 
-    var nb = h(
+    var qb = h(
       'button',
       'drow f default',
+      '<span class="dcov new">' + Icon('queue', 30) + '</span><span>The queue</span>'
+    );
+
+    qb.onclick = function () {
+      d.close();
+      Playback.enqueue(t);
+      toast('Added to the queue');
+    };
+
+    list.appendChild(qb);
+
+    var nb = h(
+      'button',
+      'drow f',
       '<span class="dcov new">' + Icon('plus', 30) + '</span><span>New playlist</span>'
     );
 

@@ -1228,6 +1228,73 @@ const FREE_PROFILE = {
     await ctx.close();
   });
 
+  await test('the up arrow moves a song up the queue, and plus adds one to it', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+
+    await page.evaluate(
+      list => {
+        Playback.play(list, 0, { name: 'Album' });
+        UI.go('queue');
+      },
+      [audius('a1', 'One'), audius('a2', 'Two'), audius('a3', 'Three'), audius('a4', 'Four')]
+    );
+
+    await until(() => page.evaluate(() => document.querySelectorAll('.up-btn').length), 'rows drawn');
+
+    // Four is last; one press should put it above Three
+    const after = await page.evaluate(() => {
+      const upNext = document.querySelector('.up-btn').closest('.tracks');
+
+      const names = () =>
+        [].slice.call(upNext.querySelectorAll('.tt')).map(e => e.textContent);
+
+      const before = names();
+
+      document.querySelectorAll('.up-btn')[2].click();
+
+      return {
+        before: before,
+        after: names(),
+        focused: document.activeElement && document.activeElement.className,
+        onSameSong: (document.querySelector('.focus') || {}).parentNode
+          ? document.querySelector('.focus').parentNode.querySelector('.tt').textContent
+          : null
+      };
+    });
+
+    eq(after.before.join(), 'Two,Three,Four', 'started in play order');
+    eq(after.after.join(), 'Two,Four,Three', 'Four moved up one');
+    eq(after.onSameSong, 'Four', 'the remote is still on the song that moved');
+
+    // the real queue follows once the presses stop
+    await until(
+      () => page.evaluate(() => Playback.queue().map(t => t.name).join() === 'One,Two,Four,Three'),
+      'playback took the new order'
+    );
+
+    // and the plus button offers the queue as well as playlists
+    const dialog = await page.evaluate(() => {
+      document.querySelectorAll('.tracks .ico-btn:not(.up-btn)')[1].click();
+
+      return [].slice.call(document.querySelectorAll('.dlist .drow')).map(e => e.textContent);
+    });
+
+    eq(dialog[0], 'The queue', 'first choice in the dialog: ' + dialog.join(' | '));
+
+    const queued = await page.evaluate(() => {
+      const before = Playback.queue().length;
+
+      document.querySelectorAll('.dlist .drow')[0].click();
+
+      return { before: before, after: Playback.queue().length };
+    });
+
+    eq(queued.after, queued.before + 1, 'the song went into the queue');
+    await ctx.close();
+  });
+
   await test('the queue page says how much time is left', async () => {
     const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
 

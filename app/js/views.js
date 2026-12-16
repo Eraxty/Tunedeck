@@ -1396,12 +1396,37 @@
           )
         );
 
-        UI.trackList(body, rest, {
+        var commit = 0,
+          tl;
+
+        function sendOrder() {
+          clearTimeout(commit);
+          commit = 0;
+          Playback.setQueue(q.slice(0, cur + 1).concat(rest));
+        }
+
+        tl = UI.trackList(body, rest, {
           onPick: function (i) {
             Playback.jump(cur + 1 + i, q);
             UI.toast('Playing ' + rest[i].name);
+          },
+          // one press moves a song up one place, and the remote stays on that song
+          onUp: function (i) {
+            var moved = tl.swapUp(i);
+
+            if (!moved) return;
+
+            Focus.set(moved.querySelector('.up-btn'));
+            clearTimeout(commit);
+
+            // wait until the presses stop, so a few moves cost one change
+            commit = setTimeout(sendOrder, 1200);
           }
         });
+
+        root._cleanup = function () {
+          if (commit) sendOrder();
+        };
       }
 
       UI.lazy(body);

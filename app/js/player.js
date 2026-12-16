@@ -1034,6 +1034,55 @@ var Playback = (function () {
     }, 1000);
   }
 
+  // spotify has no way to reorder its queue, so a new order is sent as a fresh list
+  var pendingQueue = null;
+
+  function setQueue(list, force) {
+    if (!list || !list.length) return;
+
+    if (!isSp()) {
+      var playing = queue[idx];
+
+      queue = list.slice();
+      orig = null;
+      idx = Math.max(0, queue.indexOf(playing));
+      emit('queue');
+      return;
+    }
+
+    // starting a list makes spotify play, so a paused queue waits for the next press
+    if (state.paused && !force) {
+      pendingQueue = list.slice();
+      return;
+    }
+
+    pendingQueue = null;
+
+    var at = 0;
+
+    for (var k = 0; k < list.length; k++) {
+      if (state.track && list[k].uri === state.track.uri) at = k;
+    }
+
+    spPlay({
+      uris: list.slice(at, at + 100).map(function (t) {
+        return t.uri;
+      }),
+      offset: { position: 0 },
+      position_ms: Math.round(position())
+    });
+  }
+
+  function takePending() {
+    if (!pendingQueue) return false;
+
+    var list = pendingQueue;
+
+    pendingQueue = null;
+    setQueue(list, true);
+    return true;
+  }
+
   function skipUnder(ms) {
     if (ms != null) Store.set('skipUnder', ms);
     return Store.get('skipUnder', 45000);
@@ -1342,6 +1391,7 @@ var Playback = (function () {
     sleep: setSleep,
     sleepLeft: sleepLeft,
     skipUnder: skipUnder,
+    setQueue: setQueue,
     skipExplicit: skipExplicit,
     spotify: function () {
       return { status: sp.status, error: sp.error, device: sp.device };
@@ -1349,6 +1399,7 @@ var Playback = (function () {
     toggle: function () {
       if (!state.track) return;
       if (pending) return startPending(0);
+      if (state.paused && takePending()) return;
 
       if (isSp()) sp.player && sp.player.togglePlay();
       else if (au().paused) au().play();
@@ -1360,6 +1411,7 @@ var Playback = (function () {
     resume: function () {
       if (!state.track) return;
       if (pending) return startPending(0);
+      if (takePending()) return;
 
       if (isSp()) sp.player && sp.player.resume();
       else au().play();
