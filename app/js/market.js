@@ -28,7 +28,12 @@ var Ext = (function () {
   ];
 
   function db() {
-    return Store.get('ext', { themes: [], extensions: [], activeTheme: null, scheme: null });
+    return Store.get('ext', {
+      themes: [],
+      extensions: [],
+      activeTheme: null,
+      scheme: null
+    });
   }
 
   var FEATURED = [
@@ -398,240 +403,18 @@ var Ext = (function () {
         return x.id !== id;
       });
 
-      d.themes.push({ id: id, name: m.name, author: m.owner, preview: m.preview, ini: ini });
+      d.themes.push({
+        id: id,
+        name: m.name,
+        author: m.owner,
+        preview: m.preview,
+        ini: ini
+      });
       d.activeTheme = id;
       d.scheme = scheme || null;
       save(d);
       applyTheme();
       return Object.keys(parseIni(ini));
-    });
-  }
-
-  var PROVIDED = [
-    'Player',
-    'showNotification',
-    'Config',
-    'LocalStorage',
-    'Menu',
-    'Topbar',
-    'Playbar',
-    'URI',
-    'Platform',
-    'Mousetrap',
-    'CosmosAsync',
-    'PopupModal',
-    'ContextMenu',
-    'Queue',
-    'Keyboard',
-    'SVGIcons',
-    'colorExtractor'
-  ];
-
-  var DESKTOP = {
-    React: 'its interface (React)',
-    ReactDOM: 'its interface (React)',
-    ReactComponent: 'Spotify’s interface parts',
-    Panel: 'side panels',
-    GraphQL: 'Spotify’s private data API',
-    Locale: 'translations',
-    ReactHook: 'its interface (React)',
-    Tippy: 'tooltips',
-    AppTitle: 'the window title'
-  };
-
-  function members(code, prefix) {
-    var seen = {},
-      m,
-      re = new RegExp(prefix + '\\??\\.\\s*([A-Za-z_$][\\w$]*)', 'g');
-
-    while ((m = re.exec(code))) seen[m[1]] = 1;
-
-    var d = new RegExp(
-      '\\{([^{}]{1,300})\\}\\s*=\\s*(?:window\\.)?' + prefix + '\\b(?!\\s*\\??\\.)',
-      'g'
-    );
-
-    while ((m = d.exec(code)))
-      m[1].split(',').forEach(function (p) {
-        var k = p.split(':')[0].trim();
-
-        if (/^[A-Za-z_$][\w$]*$/.test(k)) seen[k] = 1;
-      });
-
-    return Object.keys(seen);
-  }
-
-  function missing(code) {
-    var out = [];
-
-    function add(w) {
-      if (out.indexOf(w) < 0) out.push(w);
-    }
-
-    members(code, 'Spicetify').forEach(function (k) {
-      if (PROVIDED.indexOf(k) < 0) add(DESKTOP[k] || 'other Spotify desktop features');
-    });
-
-    members(code, 'Spicetify\\.Platform').forEach(function (k) {
-      if (k !== 'version' && k !== 'History') add('Spotify desktop’s internals');
-    });
-
-    if (!window.Spicetify) shim();
-
-    var P = Object.keys(window.Spicetify.Player);
-
-    members(code, 'Spicetify\\.Player').forEach(function (k) {
-      if (P.indexOf(k) < 0) add('some player controls');
-    });
-
-    return out;
-  }
-
-  function compiles(code) {
-    try {
-      new Function('Spicetify', code);
-      return true;
-    } catch (e) {
-      return !(e instanceof SyntaxError);
-    }
-  }
-
-  var BABEL = [
-    'https://cdn.jsdelivr.net/npm/@babel/standalone@7.26.4/babel.min.js',
-    'https://unpkg.com/@babel/standalone@7.26.4/babel.min.js'
-  ];
-
-  var BABEL_SRI = 'sha384-x/ilTFv/u/eu6YSmkFDZl5V5Mm/pkxxcVv2cVJOrr1J0rvILhMvRBCy6yA75wYBj';
-
-  var babel = null,
-    babelFree = null;
-
-  function loadBabel() {
-    clearTimeout(babelFree);
-
-    babelFree = setTimeout(function () {
-      babel = null;
-
-      try {
-        delete window.Babel;
-      } catch (e) {
-        window.Babel = undefined;
-      }
-    }, 60000);
-
-    if (babel) return babel;
-
-    babel = new Promise(function (res, rej) {
-      if (window.Babel) return res(window.Babel);
-
-      (function next(i) {
-        if (i >= BABEL.length) {
-          babel = null;
-          return rej(new Error('The converter didn’t load. Is the TV online?'));
-        }
-
-        var s = document.createElement('script');
-
-        s.src = BABEL[i];
-        s.integrity = BABEL_SRI;
-        s.crossOrigin = 'anonymous';
-
-        s.onload = function () {
-          s.parentNode.removeChild(s);
-
-          if (window.Babel) res(window.Babel);
-          else next(i + 1);
-        };
-
-        s.onerror = function () {
-          s.parentNode.removeChild(s);
-          Log.add('babel load failed', BABEL[i]);
-          next(i + 1);
-        };
-
-        document.head.appendChild(s);
-      })(0);
-    });
-
-    return babel;
-  }
-
-  function convert(code) {
-    if (compiles(code)) return Promise.resolve(code);
-
-    return loadBabel()
-      .then(function (B) {
-        var out = B.transform(code, {
-          presets: [['env', { targets: { chrome: '51' }, modules: false }]],
-          sourceType: 'script',
-          compact: true,
-          comments: false
-        }).code;
-
-        if (!compiles(out)) throw new Error('still not runnable');
-        return out;
-      })
-      .catch(function (e) {
-        Log.add('convert fail', e.message);
-
-        throw new Error(
-          'This extension couldn’t be converted for this TV (' +
-            e.message.split('\n')[0].slice(0, 80) +
-            ')'
-        );
-      });
-  }
-
-  function checkExtension(m) {
-    if (!m.main) return Promise.reject(new Error('This extension has no script'));
-    if (m._check) return m._check;
-
-    m._check = text(abs(m.repo, m.branch, m.main)).then(function (src) {
-      return convert(src).then(function (code) {
-        return { code: code, missing: missing(src) };
-      });
-    });
-
-    m._check.catch(function () {
-      m._check = null;
-    });
-
-    return m._check;
-  }
-
-  function run(x) {
-    try {
-      new Function('Spicetify', x.code)(window.Spicetify);
-    } catch (e) {
-      console.error('extension', x.name, e);
-      Log.add('extension', x.name, e.message);
-      UI.toast(x.name + ' hit a problem: ' + e.message);
-    }
-  }
-
-  function installExtension(m) {
-    return checkExtension(m).then(function (r) {
-      var d = db(),
-        id = m.repo + '#' + m.name;
-
-      d.extensions = d.extensions.filter(function (x) {
-        return x.id !== id;
-      });
-
-      d.extensions.push({
-        id: id,
-        name: m.name,
-        author: m.owner,
-        preview: m.preview,
-        code: r.code,
-        on: true,
-        compatible: true,
-        missing: r.missing
-      });
-
-      save(d);
-      run(d.extensions[d.extensions.length - 1]);
-      return r;
     });
   }
 
@@ -661,267 +444,49 @@ var Ext = (function () {
     );
   }
 
-  function shim() {
-    var Player = {
-      get data() {
-        var t = Playback.state.track;
+  // tuneDeck's own versions of three spicetify extensions, see THIRD_PARTY_NOTICES.md
+  var TWEAKS = [
+    {
+      id: 'sleep',
+      name: 'Sleep timer',
+      by: 'Theblockbuster1',
+      desc: 'Stops the music after 15 to 60 minutes, or at the end of the song you are on. Set it in Settings, under Playback.'
+    },
+    {
+      id: 'short',
+      name: 'Skip very short songs',
+      by: 'daksh2k and Kamiloo13',
+      desc: 'Leaves skits, intros and interludes out of albums and playlists. Pick the length in Settings, under Playback.'
+    },
+    {
+      id: 'queuetime',
+      name: 'Queue time left',
+      by: 'Theblockbuster1',
+      desc: 'The queue page shows how long is left to play.'
+    }
+  ];
 
-        return (
-          t && {
-            item: {
-              uri: t.uri,
-              name: t.name,
-              metadata: {
-                title: t.name,
-                artist_name: t.artist_names.join(', '),
-                album_title: t.album_name,
-                image_url: t.album_cover_url
-              }
-            },
-            track: {
-              uri: t.uri,
-              metadata: {
-                title: t.name,
-                artist_name: t.artist_names.join(', '),
-                image_url: t.album_cover_url
-              }
-            },
-            isPaused: Playback.state.paused,
-            duration: Playback.duration()
-          }
-        );
-      },
-      getProgress: Playback.position,
-      getDuration: Playback.duration,
-      getProgressPercent: function () {
-        var d = Playback.duration();
+  function tweakOn(id) {
+    return Store.get('tweaks', {})[id] !== false;
+  }
 
-        return d ? Playback.position() / d : 0;
-      },
-      isPlaying: function () {
-        return !!Playback.state.track && !Playback.state.paused;
-      },
-      togglePlay: Playback.toggle,
-      play: Playback.resume,
-      pause: Playback.pause,
-      next: Playback.next,
-      back: Playback.prev,
-      seek: Playback.seek,
-      setVolume: Playback.volume,
-      getVolume: function () {
-        return Playback.volume();
-      },
-      getShuffle: function () {
-        return Playback.state.shuffle;
-      },
-      setShuffle: Playback.setShuffle,
-      toggleShuffle: function () {
-        Playback.setShuffle(!Playback.state.shuffle);
-      },
-      getHeart: function () {
-        return Cat.isLiked(Playback.state.track);
-      },
-      toggleHeart: function () {
-        if (Playback.state.track) Cat.toggleLike(Playback.state.track);
-      },
-      getRepeat: function () {
-        return ['off', 'all', 'track'].indexOf(Playback.state.repeat);
-      },
-      setRepeat: function (n) {
-        Playback.setRepeat(['off', 'all', 'track'][n] || 'off');
-      },
-      toggleRepeat: function () {
-        Player.setRepeat((Player.getRepeat() + 1) % 3);
-      },
-      skipBack: function (ms) {
-        Playback.skipBy(-(ms || 15000));
-      },
-      skipForward: function (ms) {
-        Playback.skipBy(ms || 15000);
-      },
-      getMute: function () {
-        return Playback.volume() === 0;
-      },
-      setMute: function (on) {
-        if (on) {
-          muted = Playback.volume();
-          Playback.volume(0);
-        } else Playback.volume(muted || 0.8);
-      },
-      toggleMute: function () {
-        Player.setMute(!Player.getMute());
-      },
-      increaseVolume: function () {
-        Playback.volume(Playback.volume() + 0.1);
-      },
-      decreaseVolume: function () {
-        Playback.volume(Playback.volume() - 0.1);
-      },
-      playUri: function (uri) {
-        return /^spotify:(album|playlist|artist):/.test(uri)
-          ? Playback.playContext({ uri: uri })
-          : Promise.reject(new Error('Not available in TuneDeck'));
-      },
-      formatTime: UI.fmt,
-      addEventListener: function (type, fn) {
-        if (type === 'songchange')
-          Playback.on('track', function () {
-            fn({ type: type, data: Player.data });
-          });
-        else if (type === 'onplaypause')
-          Playback.on('state', function () {
-            fn({ type: type, data: Player.data });
-          });
-        else if (type === 'onprogress')
-          setInterval(function () {
-            fn({ type: type, data: Playback.position() });
-          }, 1000);
-      },
-      removeEventListener: function () {}
-    };
+  function setTweak(id, on) {
+    var t = Store.get('tweaks', {});
 
-    window.Spicetify = {
-      Player: Player,
-      showNotification: function (m) {
-        UI.toast(String(m));
-      },
-      Config: {
-        version: CFG.version,
-        current_theme: db().activeTheme || '',
-        color_scheme: db().scheme || ''
-      },
-      LocalStorage: {
-        get: function (k) {
-          return Store.get('sp.' + k, null);
-        },
-        set: function (k, v) {
-          Store.set('sp.' + k, v);
-        },
-        remove: function (k) {
-          Store.set('sp.' + k, null);
-        }
-      },
-      Menu: {
-        Item: function (label, active, onClick) {
-          this.register = function () {
-            menus.push({ label: label, onClick: onClick });
-          };
+    t[id] = !!on;
+    Store.set('tweaks', t);
+  }
 
-          this.deregister = function () {};
-        },
-        SubMenu: function () {
-          this.register = function () {};
-        }
-      },
-      Topbar: {
-        Button: function (label, icon, onClick) {
-          topbar.push({ label: label, onClick: onClick });
-          this.element = document.createElement('button');
-        }
-      },
-      URI: {
-        fromString: function (s) {
-          var p = String(s).split(':');
-
-          return {
-            type: p[1],
-            id: p[2],
-            uri: s,
-            toString: function () {
-              return s;
-            }
-          };
-        }
-      },
-      Playbar: {
-        Button: function (label, icon, onClick) {
-          var b = {
-            label: label,
-            onClick: function () {
-              onClick(b);
-            }
-          };
-
-          this.register = function () {
-            topbar.push(b);
-          };
-
-          this.deregister = function () {};
-          this.element = document.createElement('button');
-        }
-      },
-      ContextMenu: {
-        Item: function (name, onClick) {
-          this.register = function () {
-            menus.push({ label: name, onClick: onClick });
-          };
-
-          this.deregister = function () {};
-        },
-        SubMenu: function () {
-          this.register = function () {};
-        }
-      },
-      CosmosAsync: (function () {
-        function req(method) {
-          return function (url, body) {
-            var m = /^https:\/\/api\.spotify\.com\/v1(\/.*)$/.exec(url || '');
-
-            if (!m || !SpotifyApi.linked())
-              return Promise.reject(new Error('Not available in TuneDeck: ' + url));
-
-            return SpotifyApi.call(method, m[1], body == null ? null : body);
-          };
-        }
-
-        return { get: req('GET'), post: req('POST'), put: req('PUT'), del: req('DELETE') };
-      })(),
-      PopupModal: {
-        display: function (o) {
-          o = o || {};
-
-          var body = typeof o.content === 'string' ? o.content : '';
-          var d = UI.dialog(o.title || '', body, [{ label: 'Close', back: true }]);
-
-          if (o.content && o.content.nodeType) d.el.querySelector('.dbody').appendChild(o.content);
-          modal = d;
-        },
-        hide: function () {
-          if (modal) modal.close();
-          modal = null;
-        }
-      },
-      Queue: {
-        get nextTracks() {
-          return Playback.queue()
-            .slice(Playback.index() + 1)
-            .map(function (t) {
-              return { contextTrack: { uri: t.uri, metadata: { title: t.name } } };
-            });
-        }
-      },
-      Keyboard: { registerShortcut: function () {}, _deregisterShortcut: function () {} },
-      SVGIcons: {},
-      colorExtractor: function () {
-        var c =
-          getComputedStyle(document.getElementById('npv'))
-            .getPropertyValue('--accent-art')
-            .trim() || '#3d3360';
-
-        return Promise.resolve({
-          VIBRANT: c,
-          PROMINENT: c,
-          DESATURATED: c,
-          LIGHT_VIBRANT: c,
-          DARK_VIBRANT: c,
-          VIBRANT_NON_ALARMING: c
-        });
-      },
-      Platform: { version: CFG.version, History: { push: function () {}, listen: function () {} } },
-      Mousetrap: { bind: function () {} },
-      React: null,
-      ReactDOM: null
-    };
+  function tweaks() {
+    return TWEAKS.map(function (t) {
+      return {
+        id: t.id,
+        name: t.name,
+        by: t.by,
+        desc: t.desc,
+        on: tweakOn(t.id)
+      };
+    });
   }
 
   function boot() {
@@ -941,12 +506,13 @@ var Ext = (function () {
       save(d);
     }
 
-    shim();
-    applyTheme();
+    // marketplace extensions used to run here; the useful ones are built in now
+    if (d.extensions.length) {
+      d.extensions = [];
+      save(d);
+    }
 
-    db().extensions.forEach(function (x) {
-      if (x.on && x.compatible) run(x);
-    });
+    applyTheme();
   }
 
   return {
@@ -960,8 +526,9 @@ var Ext = (function () {
     },
     themeSchemes: themeSchemes,
     installTheme: installTheme,
-    checkExtension: checkExtension,
-    installExtension: installExtension,
+    tweaks: tweaks,
+    tweakOn: tweakOn,
+    setTweak: setTweak,
     remove: remove,
     installed: installed,
     schemes: function (t) {
@@ -975,21 +542,6 @@ var Ext = (function () {
       d.scheme = scheme || null;
       save(d);
       applyTheme();
-    },
-    setExtension: function (id, on) {
-      var d = db();
-
-      d.extensions.forEach(function (x) {
-        if (x.id === id) x.on = on && x.compatible;
-      });
-
-      save(d);
-    },
-    topbar: function () {
-      return topbar;
-    },
-    menus: function () {
-      return menus;
     }
   };
 })();

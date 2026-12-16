@@ -122,8 +122,7 @@ var Beat = (function () {
     function next(i) {
       if (i >= tries.length) return Promise.resolve(null);
 
-      var url =
-        'https://acousticbrainz.org/api/v1/' + tries[i][0] + '/low-level?n=' + tries[i][1];
+      var url = 'https://acousticbrainz.org/api/v1/' + tries[i][0] + '/low-level?n=' + tries[i][1];
 
       return getJson(url).then(function (d) {
         var len = d && d.metadata && d.metadata.audio_properties.length;
@@ -193,7 +192,10 @@ var Beat = (function () {
 
     if (!best || best.r < 0.8) return false;
 
-    return { p: Math.round(best.p * 10000) / 10, o: Math.round(best.off * 1000) };
+    return {
+      p: Math.round(best.p * 10000) / 10,
+      o: Math.round(best.off * 1000)
+    };
   }
 
   function loadGrid(t, id, f, req) {
@@ -318,21 +320,22 @@ var Beat = (function () {
 
     var beat = beatMs(),
       at = songTime() + Lyrics.offset(Playback.state.track.uri) + LEAD - feat.grid.o,
-      index = lastIndex >= 0 ? lastIndex + 1 : Math.floor(at / beat) + 1,
-      due = index * beat - at;
+      index = Math.floor(at / beat) + 1;
 
-    // a beat only just missed still flashes, a seek starts over
-    if (due < -150 || due > beat + 150) index = Math.floor(at / beat) + 1;
+    // a flash that lands early would otherwise aim at the same beat again
+    if (index <= lastIndex) index = lastIndex + 1;
 
     var wait = Math.max(0, index * beat - at),
       target = performance.now() + wait;
 
-    timer = setTimeout(function () {
-      timer = 0;
-      onFrame(index, target);
-    }, Math.max(0, wait - 25));
+    timer = setTimeout(
+      function () {
+        timer = 0;
+        onFrame(index, target);
+      },
+      Math.max(0, wait - 25)
+    );
   }
-
 
   function loadPending() {
     if (!pending || !lights || !on) return;

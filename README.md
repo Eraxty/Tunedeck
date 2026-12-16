@@ -68,8 +68,8 @@ and I love OSS
 ### Marketplace
 
 - Color themes from Spicetify community, saved for the current profile
-- Spicetify extensions converted on the fly for the TV to run in its old browser. Extension compatibility
-  will be shown
+- Three Spicetify extensions rebuilt for the TV: a sleep timer, skipping very short songs, and time
+  left on the queue. Each one can be removed in the Marketplace
 
 ## Installation
 
@@ -169,10 +169,10 @@ the app using your lg remote just like you do with other apps on the TV.
   Spotify account than the one used to create the key. Either use the same account or add another Spotify
   account as an additional user in the “Users and access” section of the dashboard.
 
-- **Marketplace Extensions**: Extensions that are present on marketplace are made for Spotify Desktop, using
-  the modern browser engine. TuneDeck makes sure that it works with TV's system when opened (through
-  [Babel](https://babeljs.io), which is part of it), and lets you know whether it works fully or partially
-  because of its dependency on parts of Spotify desktop user interface which TuneDeck doesn't have.
+- **Marketplace Extensions**: the Extensions tab lists three, and they are TuneDeck's own: sleep timer,
+  skipping very short songs, time left on the queue. Remove any of them there. You can no longer download
+  the Spicetify ones. They poke at Spotify's desktop app and did nothing here. See THIRD_PARTY_NOTICES.md
+  for who wrote the originals.
 
 - **“Not found. Scan the code on the TV again.”**: the address on your phone is from an older session. You get
   a new address every time the sign-in screen or import card opens, so scan the code that the TV shows now.

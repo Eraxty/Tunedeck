@@ -138,7 +138,10 @@ var Playback = (function () {
 
       if (String(tag).toLowerCase() !== 'iframe') return el;
 
-      var frameWindow = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow').get;
+      var frameWindow = Object.getOwnPropertyDescriptor(
+        HTMLIFrameElement.prototype,
+        'contentWindow'
+      ).get;
 
       Object.defineProperty(el, 'src', {
         configurable: true,
@@ -185,7 +188,10 @@ var Playback = (function () {
   });
 
   function switchFrame(key) {
-    Log.add('sdk frame', 'early error, switching to ' + (key === 'own' ? 'own frame' : 'spotify frame'));
+    Log.add(
+      'sdk frame',
+      'early error, switching to ' + (key === 'own' ? 'own frame' : 'spotify frame')
+    );
     writeKey(FRAME_KEY, key);
     writeKey(REPLAY_KEY, '1');
 
@@ -236,7 +242,8 @@ var Playback = (function () {
 
       emit('error', {
         track: state.track,
-        message: 'This TV couldn’t unlock Spotify’s audio. Please post Settings > About > Diagnostics on GitHub'
+        message:
+          'This TV couldn’t unlock Spotify’s audio. Please post Settings > About > Diagnostics on GitHub'
       });
 
       return true;
@@ -314,7 +321,12 @@ var Playback = (function () {
         p.addListener('playback_error', function (e) {
           var played = sp.at ? sp.pos + (state.paused ? 0 : Date.now() - sp.at) : 0;
 
-          Log.add('playback_error', e.message, 'at ' + Math.round(played / 1000) + 's', state.track ? state.track.uri : '');
+          Log.add(
+            'playback_error',
+            e.message,
+            'at ' + Math.round(played / 1000) + 's',
+            state.track ? state.track.uri : ''
+          );
 
           if (earlyError(played)) return;
 
@@ -342,7 +354,8 @@ var Playback = (function () {
 
       var frameKey = readKey(FRAME_KEY);
 
-      if (needsOwnFrame() || frameKey === 'own' || (tvVolumeOn() && frameKey !== 'tried')) useOwnFrame();
+      if (needsOwnFrame() || frameKey === 'own' || (tvVolumeOn() && frameKey !== 'tried'))
+        useOwnFrame();
 
       window.tunedeckTvVolume = ownFrame && tvVolumeOn();
 
@@ -495,7 +508,10 @@ var Playback = (function () {
       if (!mine() || !a.getAttribute('src')) return;
       errors++;
       state.buffering = false;
-      emit('error', { track: state.track, message: 'Could not play this track' });
+      emit('error', {
+        track: state.track,
+        message: 'Could not play this track'
+      });
 
       if (errors < 3 && queue.length > 1) auStep(1, true);
       else {
@@ -1006,7 +1022,9 @@ var Playback = (function () {
   }
 
   function filters() {
-    return { explicit: skipExplicit(), under: skipUnder() };
+    var shortOn = typeof Ext !== 'undefined' && Ext.tweakOn('short');
+
+    return { explicit: skipExplicit(), under: shortOn ? skipUnder() : 0 };
   }
 
   // songs are left out before playing; this is the net for ones spotify queues itself
@@ -1116,29 +1134,35 @@ var Playback = (function () {
     if (o.spCtx && /^spotify:(album|playlist):|:collection$/.test(o.spCtx))
       body = { context_uri: o.spCtx, offset: { uri: t.uri }, position_ms: pos };
     else if (o.uris && o.uris.indexOf(t.uri) >= 0)
-      body = { uris: o.uris, offset: { position: o.uris.indexOf(t.uri) }, position_ms: pos };
+      body = {
+        uris: o.uris,
+        offset: { position: o.uris.indexOf(t.uri) },
+        position_ms: pos
+      };
     else body = { uris: [t.uri], position_ms: pos };
 
     var current = SpotifyApi.get('/me/player').catch(function () {
       return null;
     });
 
-    return Promise.all([spInit(), current])
-      .then(function (r) {
-        var now = r[1];
+    return Promise.all([spInit(), current]).then(function (r) {
+      var now = r[1];
 
-        if (now && now.is_playing && now.device && now.device.id !== sp.device)
-          return SpotifyApi.call('PUT', '/me/player', { device_ids: [sp.device], play: true });
+      if (now && now.is_playing && now.device && now.device.id !== sp.device)
+        return SpotifyApi.call('PUT', '/me/player', {
+          device_ids: [sp.device],
+          play: true
+        });
 
-        return spPlay(body, true)
-          .catch(function () {
-            return spPlay({ uris: [t.uri], position_ms: pos });
-          })
-          .then(function () {
-            if (step && sp.player)
-              return step > 0 ? sp.player.nextTrack() : sp.player.previousTrack();
-          });
-      });
+      return spPlay(body, true)
+        .catch(function () {
+          return spPlay({ uris: [t.uri], position_ms: pos });
+        })
+        .then(function () {
+          if (step && sp.player)
+            return step > 0 ? sp.player.nextTrack() : sp.player.previousTrack();
+        });
+    });
   }
 
   function play(tracks, start, ctx) {
@@ -1157,7 +1181,10 @@ var Playback = (function () {
       shuf = state.shuffle;
 
     if (all.length && !list.length) {
-      emit('error', { track: null, message: 'Every song here is one you asked to skip' });
+      emit('error', {
+        track: null,
+        message: 'Every song here is one you asked to skip'
+      });
       return;
     }
 
@@ -1192,12 +1219,18 @@ var Playback = (function () {
             ? { context_uri: ctx.uri }
             : { context_uri: ctx.uri, offset: { uri: first.uri } };
       else if (shuf)
-        body = { uris: shuffled(list, first).slice(0, 100).map(uri), offset: { position: 0 } };
+        body = {
+          uris: shuffled(list, first).slice(0, 100).map(uri),
+          offset: { position: 0 }
+        };
       else {
         var i = Math.max(0, list.indexOf(first)),
           from = Math.max(0, i - 20);
 
-        body = { uris: list.slice(from, from + 100).map(uri), offset: { position: i - from } };
+        body = {
+          uris: list.slice(from, from + 100).map(uri),
+          offset: { position: i - from }
+        };
       }
 
       if (first.episode) {

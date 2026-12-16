@@ -234,7 +234,10 @@
 
     if (show('music'))
       CFG.genres.slice(0, 5).forEach(function (g) {
-        UI.shelf(root, g, Sources.trending(g, 16), { over: 'Genre', ctx: trackCtx(g) });
+        UI.shelf(root, g, Sources.trending(g, 16), {
+          over: 'Genre',
+          ctx: trackCtx(g)
+        });
       });
   });
 
@@ -683,7 +686,9 @@
       return;
     }
 
-    UI.shelf(root, 'Trending in ' + name, Sources.trending(name, 30), { ctx: trackCtx(name) });
+    UI.shelf(root, 'Trending in ' + name, Sources.trending(name, 30), {
+      ctx: trackCtx(name)
+    });
     UI.shelf(root, name + ' playlists', Sources.searchPlaylists(name, 16));
   });
 
@@ -722,14 +727,9 @@
 
     if (sp()) tabs.push(['shows', 'Podcasts']);
 
-    chips(
-      root,
-      tabs,
-      tab,
-      function (t) {
-        UI.go('library', t, true);
-      }
-    );
+    chips(root, tabs, tab, function (t) {
+      UI.go('library', t, true);
+    });
 
     var grid = h('div', 'grid');
 
@@ -790,7 +790,12 @@
         $('.psub', root).innerHTML =
           '<b>' + esc(Profiles.current().name) + '</b> · ' + tracks.length + ' songs';
 
-        var ctx = { name: 'Liked Songs', kind: 'mine', view: 'liked', id: 'liked' };
+        var ctx = {
+          name: 'Liked Songs',
+          kind: 'mine',
+          view: 'liked',
+          id: 'liked'
+        };
 
         if (!tracks.length)
           return empty(
@@ -976,7 +981,13 @@
     function render(r, again) {
       var c = r.item,
         tracks = r.tracks,
-        ctx = { kind: c.kind, id: c.id, uri: c.uri, name: c.name, cover: c.cover };
+        ctx = {
+          kind: c.kind,
+          id: c.id,
+          uri: c.uri,
+          name: c.name,
+          cover: c.cover
+        };
 
       root.innerHTML = '';
 
@@ -1060,14 +1071,14 @@
       if (!again) Focus.first(root);
     }
 
-    Cat.collection(arg.kind, arg.id, refresh).then(
-      render,
-      function (e) {
-        root.innerHTML = '';
-        empty(root, 'Couldn’t open this', e.message, { label: 'Go back', onClick: UI.back });
-        Focus.first(root);
-      }
-    );
+    Cat.collection(arg.kind, arg.id, refresh).then(render, function (e) {
+      root.innerHTML = '';
+      empty(root, 'Couldn’t open this', e.message, {
+        label: 'Go back',
+        onClick: UI.back
+      });
+      Focus.first(root);
+    });
   });
 
   function resumeIndex(eps) {
@@ -1094,7 +1105,13 @@
         var s = r.item,
           eps = r.episodes,
           next = r.next,
-          ctx = { kind: 'show', id: s.id, uri: s.uri, name: s.name, cover: s.cover };
+          ctx = {
+            kind: 'show',
+            id: s.id,
+            uri: s.uri,
+            name: s.name,
+            cover: s.cover
+          };
 
         root.innerHTML = '';
 
@@ -1131,10 +1148,7 @@
 
         function paintSave(on) {
           sv.innerHTML =
-            Icon(on ? 'check' : 'plus', 30) +
-            '<span>' +
-            (on ? 'Following' : 'Follow') +
-            '</span>';
+            Icon(on ? 'check' : 'plus', 30) + '<span>' + (on ? 'Following' : 'Follow') + '</span>';
 
           sv.classList.toggle('on', on);
         }
@@ -1198,7 +1212,10 @@
       },
       function (e) {
         root.innerHTML = '';
-        empty(root, 'Couldn’t open this podcast', e.message, { label: 'Go back', onClick: UI.back });
+        empty(root, 'Couldn’t open this podcast', e.message, {
+          label: 'Go back',
+          onClick: UI.back
+        });
         Focus.first(root);
       }
     );
@@ -1211,7 +1228,13 @@
       function (r) {
         var a = r.artist,
           top = r.top,
-          ctx = { kind: 'artist', id: a.id, uri: a.uri, name: a.name, cover: a.avatar };
+          ctx = {
+            kind: 'artist',
+            id: a.id,
+            uri: a.uri,
+            name: a.name,
+            cover: a.avatar
+          };
 
         root.innerHTML = '';
 
@@ -1281,7 +1304,9 @@
         };
 
         if (r.albums.length)
-          UI.shelf(root, 'Albums', newest(r.albums), { over: r.albums.length + ' albums' });
+          UI.shelf(root, 'Albums', newest(r.albums), {
+            over: r.albums.length + ' albums'
+          });
 
         if (r.singles.length)
           UI.shelf(root, 'Singles and EPs', newest(r.singles), {
@@ -1301,7 +1326,10 @@
       },
       function (e) {
         root.innerHTML = '';
-        empty(root, 'Couldn’t open this artist', e.message, { label: 'Go back', onClick: UI.back });
+        empty(root, 'Couldn’t open this artist', e.message, {
+          label: 'Go back',
+          onClick: UI.back
+        });
         Focus.first(root);
       }
     );
@@ -1344,9 +1372,14 @@
       var rest = q.slice(cur + 1);
 
       if (rest.length) {
-        var left = rest.reduce(function (n, t) {
-          return n + (t.duration || 0);
-        }, Math.max(0, Playback.duration() - Playback.position()));
+        var left = !Ext.tweakOn('queuetime')
+          ? 0
+          : rest.reduce(
+              function (n, t) {
+                return n + (t.duration || 0);
+              },
+              Math.max(0, Playback.duration() - Playback.position())
+            );
 
         body.appendChild(
           h(
@@ -1358,9 +1391,8 @@
                 : '') +
               ' · ' +
               rest.length +
-              ' songs · ' +
-              UI.fmt(left) +
-              ' left'
+              ' songs' +
+              (left ? ' · ' + UI.fmt(left) + ' left' : '')
           )
         );
 

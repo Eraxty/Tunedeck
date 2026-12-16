@@ -395,7 +395,8 @@ var UI = (function () {
       for (k = want1; k < end; k++) drop(k);
 
       if (want0 < start) list.insertBefore(build(want0, start), topPad.nextSibling);
-      if (want1 > Math.max(end, want0)) list.insertBefore(build(Math.max(end, want0), want1), bottomPad);
+      if (want1 > Math.max(end, want0))
+        list.insertBefore(build(Math.max(end, want0), want1), bottomPad);
 
       start = want0;
       end = want1;
@@ -1226,10 +1227,6 @@ var UI = (function () {
       openPlayer();
     });
 
-    Ext.topbar().forEach(function (t) {
-      ctlBtn(right, 'star', t.onClick);
-    });
-
     $('.bnow', b).onclick = function () {
       openPlayer();
     };
@@ -1625,8 +1622,7 @@ var UI = (function () {
           setAccent(col);
           setArtColor(art);
           Beat.colors(beatPalette(found, art));
-        }
-        else if (prop) el.style.setProperty(prop, col);
+        } else if (prop) el.style.setProperty(prop, col);
         else {
           el.style.setProperty('--tint', col);
           els.main.style.setProperty('--tint', col);
@@ -1845,9 +1841,12 @@ var UI = (function () {
 
     if (wait > 400) return;
 
-    lyr.timer = setTimeout(function () {
-      lyricTick(Playback.position());
-    }, Math.max(0, wait));
+    lyr.timer = setTimeout(
+      function () {
+        lyricTick(Playback.position());
+      },
+      Math.max(0, wait)
+    );
   }
 
   function lyricTops(box) {
@@ -1917,7 +1916,10 @@ var UI = (function () {
 
     if (!el || !els.player.classList.contains('show-clock')) return;
 
-    var text = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    var text = new Date().toLocaleTimeString([], {
+      hour: 'numeric',
+      minute: '2-digit'
+    });
 
     if (text === clockText && el.textContent) return;
     clockText = text;

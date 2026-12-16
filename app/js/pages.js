@@ -301,9 +301,9 @@ var Account = (function () {
       h(
         'p',
         'dim lead',
-        'Themes and extensions from the Spicetify community, downloaded to this TV for ' +
+        'Color themes from the Spicetify community, downloaded to this TV for ' +
           esc(Profiles.current().name) +
-          '.'
+          ', and the extensions TuneDeck has built in.'
       )
     );
 
@@ -321,6 +321,7 @@ var Account = (function () {
     );
 
     if (tab === 'installed') return installedTab(root);
+    if (tab === 'extensions') return extensionsTab(root);
 
     if (tab === 'themes') {
       var fs = h(
@@ -444,7 +445,7 @@ var Account = (function () {
           );
 
           c.onclick = function () {
-            (tab === 'themes' ? themeDetail : extDetail)(m);
+            themeDetail(m);
           };
 
           grid.appendChild(c);
@@ -526,62 +527,43 @@ var Account = (function () {
     );
   }
 
-  function extDetail(m) {
-    var d = detail(
-      '<div class="dialog xwide"><div class="mdetail"><div class="mbig"' +
-        thumb(m.preview) +
-        '></div><div class="mtext"><h2>' +
-        esc(m.name) +
-        '</h2>' +
-        '<p class="dim">by ' +
-        esc(m.owner) +
-        (m.stars ? ' · ' + UI.count(m.stars) + ' stars' : '') +
-        '</p><p>' +
-        esc(m.desc || '') +
-        '</p><p class="compat dim">Getting it ready for this TV…</p></div></div>' +
-        '<div class="dbtns"><button class="pill primary f inst" disabled>Install</button><button class="pill f close-d">Close</button></div></div>'
+  function extensionsTab(root) {
+    root.appendChild(
+      h(
+        'p',
+        'dim pad',
+        'Spicetify extensions are written for Spotify on a computer and need parts of it this TV has not got, so downloading them never worked. These three do the same job, written for TuneDeck. Select one to remove it or put it back.'
+      )
     );
 
-    d.el.querySelector('.close-d').onclick = d.close;
+    var list = h('div', 'set-sec');
 
-    var inst = d.el.querySelector('.inst'),
-      compat = d.el.querySelector('.compat');
+    root.appendChild(list);
 
-    Ext.checkExtension(m).then(
-      function (r) {
-        compat.innerHTML = !r.missing.length
-          ? '<span class="ok">Ready for this TV.</span> Everything it asks Spicetify for is available here.'
-          : '<span class="warn">Partly works.</span> It also uses ' +
-            esc(r.missing.join(', ')) +
-            ' from Spotify desktop, which TuneDeck doesn’t have, so those parts do nothing here.';
+    Ext.tweaks().forEach(function (t) {
+      var b = h(
+        'button',
+        'set-row f' + (t.on ? ' on' : ''),
+        Icon('store', 30) +
+          '<span><span class="t">' +
+          esc(t.name) +
+          '</span><span class="s">' +
+          esc('After ' + t.by + ' · ' + t.desc) +
+          '</span></span><span class="pill-tag">' +
+          (t.on ? 'Remove' : 'Add') +
+          '</span>'
+      );
 
-        inst.disabled = false;
+      b.onclick = function () {
+        Ext.setTweak(t.id, !t.on);
+        UI.toast(t.name + (t.on ? ' removed' : ' added'));
+        UI.refresh();
+      };
 
-        inst.textContent = Ext.installed(m)
-          ? 'Reinstall'
-          : r.missing.length
-            ? 'Install anyway'
-            : 'Install';
+      list.appendChild(b);
+    });
 
-        inst.onclick = function () {
-          Ext.installExtension(m).then(
-            function () {
-              d.close();
-              UI.toast(m.name + ' installed and running');
-              UI.refresh();
-            },
-            function (e) {
-              UI.toast(e.message);
-            }
-          );
-        };
-
-        Focus.set(inst);
-      },
-      function (e) {
-        compat.innerHTML = '<span class="bad">Can’t run on this TV.</span> ' + esc(e.message);
-      }
-    );
+    Focus.first(root);
   }
 
   function installedTab(root) {
@@ -648,42 +630,90 @@ var Account = (function () {
     });
 
     list.appendChild(h('h2', 'pad-top', 'Extensions'));
-    if (!d.extensions.length) list.appendChild(h('p', 'dim pad', 'No extensions installed.'));
 
-    d.extensions.forEach(function (x) {
-      var note = x.missing && x.missing.length ? ' · partly works here' : '';
-
+    Ext.tweaks().forEach(function (t) {
       row(
-        x.name,
-        !x.compatible
-          ? 'Made for a newer browser · reinstall it from Extensions to convert it, or select to remove'
-          : (x.on ? 'On' : 'Off') + note + ' · changes apply after restarting TuneDeck',
-        x.on,
+        t.name,
+        (t.on ? 'On' : 'Removed') + ' · by ' + t.by + ' · ' + t.desc,
+        t.on,
         function () {
-          if (!x.compatible) {
-            Ext.remove('extensions', x.id);
-            UI.refresh();
-            return;
-          }
-
-          Ext.setExtension(x.id, !x.on);
+          Ext.setTweak(t.id, !t.on);
           UI.refresh();
         },
         'store'
       );
-
-      if (x.compatible)
-        row(
-          'Remove ' + x.name,
-          'Deletes it from this profile',
-          false,
-          function () {
-            Ext.remove('extensions', x.id);
-            UI.refresh();
-          },
-          'trash'
-        );
     });
+  }
+
+  function sleepRow(sec, page) {
+    var SLEEPS = [0, 15, 30, 45, 60, 'track'],
+      si = 0;
+
+    var sl = row(sec, 'clock', '', '', function () {
+      si = (si + 1) % SLEEPS.length;
+
+      var v = SLEEPS[si];
+
+      Playback.sleep(v === 'track' ? 'track' : v * 60000);
+      paintSleep();
+    });
+
+    function paintSleep() {
+      var left = Playback.sleepLeft();
+
+      sl.querySelector('.t').textContent =
+        'Sleep timer: ' +
+        (left === 'track'
+          ? 'stops after this song'
+          : left
+            ? Math.ceil(left / 60000) + ' minutes left'
+            : 'off');
+
+      sl.querySelector('.s').textContent =
+        'Select to change: 15, 30, 45 or 60 minutes, after this song, then off.';
+
+      sl.classList.toggle('on', !!left);
+    }
+
+    paintSleep();
+
+    var ticker = setInterval(paintSleep, 20000);
+
+    page._cleanup = function () {
+      clearInterval(ticker);
+    };
+  }
+
+  function shortRow(sec) {
+    var UNDER = [0, 30000, 45000, 60000, 90000];
+    var sk = row(sec, 'music', '', '', function () {});
+
+    function paintSkip() {
+      var ms = Playback.skipUnder();
+
+      sk.querySelector('.t').textContent =
+        'Skip very short songs: ' + (ms ? 'under ' + ms / 1000 + ' seconds' : 'off');
+
+      sk.querySelector('.s').textContent =
+        'Press left or right. Skits, intros and interludes get skipped as they come up.';
+
+      sk.classList.toggle('on', !!ms);
+    }
+
+    sk._key = function (k) {
+      if (k !== 'left' && k !== 'right') return false;
+
+      var i = UNDER.indexOf(Playback.skipUnder());
+
+      if (i < 0) i = 0;
+      Playback.skipUnder(
+        UNDER[Math.max(0, Math.min(UNDER.length - 1, i + (k === 'left' ? -1 : 1)))]
+      );
+      paintSkip();
+      return true;
+    };
+
+    paintSkip();
   }
 
   UI.register('settings', function (root) {
@@ -746,7 +776,8 @@ var Account = (function () {
         function paintTvVolume() {
           var on = Playback.tvVolume();
 
-          tvv.querySelector('.t').textContent = 'Spotify app controls the TV volume: ' + (on ? 'on' : 'off');
+          tvv.querySelector('.t').textContent =
+            'Spotify app controls the TV volume: ' + (on ? 'on' : 'off');
 
           tvv.querySelector('.s').textContent =
             on && st.status === 'ready' && !Playback.tvVolumeActive()
@@ -922,70 +953,8 @@ var Account = (function () {
 
       paintFade();
 
-      var SLEEPS = [0, 15, 30, 45, 60, 'track'],
-        si = 0;
-
-      var sl = row(s, 'clock', '', '', function () {
-        si = (si + 1) % SLEEPS.length;
-
-        var v = SLEEPS[si];
-
-        Playback.sleep(v === 'track' ? 'track' : v * 60000);
-        paintSleep();
-      });
-
-      function paintSleep() {
-        var left = Playback.sleepLeft();
-
-        sl.querySelector('.t').textContent =
-          'Sleep timer: ' +
-          (left === 'track'
-            ? 'stops after this song'
-            : left
-              ? Math.ceil(left / 60000) + ' minutes left'
-              : 'off');
-
-        sl.querySelector('.s').textContent =
-          'Select to change: 15, 30, 45 or 60 minutes, after this song, then off.';
-
-        sl.classList.toggle('on', !!left);
-      }
-
-      paintSleep();
-
-      var ticker = setInterval(paintSleep, 20000);
-
-      root._cleanup = function () {
-        clearInterval(ticker);
-      };
-
-      var UNDER = [0, 30000, 45000, 60000, 90000];
-      var sk = row(s, 'music', '', '', function () {});
-
-      function paintSkip() {
-        var ms = Playback.skipUnder();
-
-        sk.querySelector('.t').textContent =
-          'Skip very short songs: ' + (ms ? 'under ' + ms / 1000 + ' seconds' : 'off');
-
-        sk.querySelector('.s').textContent =
-          'Press left or right. Skits, intros and interludes get skipped as they come up.';
-
-        sk.classList.toggle('on', !!ms);
-      }
-
-      sk._key = function (k) {
-        if (k !== 'left' && k !== 'right') return false;
-
-        var i = UNDER.indexOf(Playback.skipUnder());
-
-        if (i < 0) i = 0;
-        Playback.skipUnder(UNDER[Math.max(0, Math.min(UNDER.length - 1, i + (k === 'left' ? -1 : 1)))]);
-        paintSkip();
-        return true;
-      };
-
-      paintSkip();
+      if (Ext.tweakOn('sleep')) sleepRow(s, root);
+      if (Ext.tweakOn('short')) shortRow(s);
 
       var ex = row(s, 'music', '', '', function () {
         Playback.skipExplicit(!Playback.skipExplicit());
@@ -1112,7 +1081,9 @@ var Account = (function () {
         esc(lines.join('\n') || 'Nothing logged yet') +
         '</pre>',
       [{ label: 'Close', back: true }]
-    ).el.querySelector('.dialog').classList.add('xwide');
+    )
+      .el.querySelector('.dialog')
+      .classList.add('xwide');
   }
 
   function section(root, title, fill) {

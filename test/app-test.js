@@ -103,7 +103,7 @@ function eq(a, b, m) {
     throw new Error(m + ': expected ' + JSON.stringify(b) + ', got ' + JSON.stringify(a));
 }
 
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function until(fn, what, ms = 8000) {
   const end = Date.now() + ms;
@@ -128,10 +128,10 @@ function req(method, p, body, tls) {
         agent: false,
         rejectUnauthorized: false
       },
-      res => {
+      (res) => {
         let b = '';
 
-        res.on('data', d => (b += d));
+        res.on('data', (d) => (b += d));
 
         res.on('end', () => {
           let j = null;
@@ -140,7 +140,12 @@ function req(method, p, body, tls) {
             j = JSON.parse(b);
           } catch (e) {}
 
-          resolve({ status: res.statusCode, headers: res.headers, body: b, json: j });
+          resolve({
+            status: res.statusCode,
+            headers: res.headers,
+            body: b,
+            json: j
+          });
         });
       }
     );
@@ -152,7 +157,7 @@ function req(method, p, body, tls) {
 }
 
 function portOpen(port) {
-  return new Promise(resolve => {
+  return new Promise((resolve) => {
     const c = net.connect(port, '127.0.0.1');
 
     c.on('connect', () => {
@@ -165,17 +170,19 @@ function portOpen(port) {
 }
 
 const hbCalls = () =>
-  new Promise(resolve =>
-    http.get(BASE + '/hbchannel', res => {
+  new Promise((resolve) =>
+    http.get(BASE + '/hbchannel', (res) => {
       let b = '';
 
-      res.on('data', d => (b += d));
+      res.on('data', (d) => (b += d));
       res.on('end', () => resolve(JSON.parse(b)));
     })
   );
 
 async function newPage(browser, opts = {}) {
-  const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+  const ctx = await browser.newContext({
+    viewport: { width: 1920, height: 1080 }
+  });
 
   await ctx.addInitScript(PALM_SHIM);
   if (opts.chromium53) await ctx.addInitScript(CHROMIUM53_IO);
@@ -183,8 +190,8 @@ async function newPage(browser, opts = {}) {
   const tokenCalls = [];
 
   await ctx.route(
-    u => !/^http:\/\/127\.0\.0\.1:9999\//.test(u.href),
-    route => {
+    (u) => !/^http:\/\/127\.0\.0\.1:9999\//.test(u.href),
+    (route) => {
       const u = route.request().url();
 
       if (u === 'https://accounts.spotify.com/api/token') {
@@ -193,7 +200,11 @@ async function newPage(browser, opts = {}) {
         return route.fulfill({
           status: 200,
           contentType: 'application/json',
-          body: JSON.stringify({ access_token: 'AT', refresh_token: 'RT', expires_in: 3600 })
+          body: JSON.stringify({
+            access_token: 'AT',
+            refresh_token: 'RT',
+            expires_in: 3600
+          })
         });
       }
 
@@ -248,12 +259,12 @@ async function newPage(browser, opts = {}) {
 
   const page = await ctx.newPage();
 
-  page.on('pageerror', e => console.log('     page error:', e.message));
+  page.on('pageerror', (e) => console.log('     page error:', e.message));
   await page.goto(BASE + '/app/assets/note.svg');
 
-  await page.evaluate(seed => {
+  await page.evaluate((seed) => {
     localStorage.clear();
-    Object.keys(seed).forEach(k => localStorage.setItem(k, JSON.stringify(seed[k])));
+    Object.keys(seed).forEach((k) => localStorage.setItem(k, JSON.stringify(seed[k])));
   }, opts.seed || {});
 
   await page.goto(BASE + '/app/index.html');
@@ -267,11 +278,13 @@ const FREE_PROFILE = {
 
 (async () => {
   const bridge = spawn(process.execPath, [path.join(__dirname, 'bridge.js')], {
-    env: Object.assign({}, process.env, { NODE_PATH: path.join(__dirname, 'stub') }),
+    env: Object.assign({}, process.env, {
+      NODE_PATH: path.join(__dirname, 'stub')
+    }),
     stdio: ['ignore', 'pipe', 'inherit']
   });
 
-  await new Promise(resolve => bridge.stdout.once('data', resolve));
+  await new Promise((resolve) => bridge.stdout.once('data', resolve));
 
   const browser = await chromium.launch({ executablePath: process.env.CHROME });
 
@@ -375,7 +388,7 @@ const FREE_PROFILE = {
       'import toast'
     );
 
-    const names = await shared.page.evaluate(() => Library.playlists().map(p => p.name));
+    const names = await shared.page.evaluate(() => Library.playlists().map((p) => p.name));
 
     ok(names.indexOf('Road Trip') >= 0, 'playlist saved: ' + names);
 
@@ -386,7 +399,9 @@ const FREE_PROFILE = {
   });
 
   await test('the phone page: oversize files refused on the phone, a real upload goes through to the TV', async () => {
-    const phone = await browser.newPage({ viewport: { width: 400, height: 800 } });
+    const phone = await browser.newPage({
+      viewport: { width: 400, height: 800 }
+    });
 
     await phone.goto('http://127.0.0.1:8899/' + shared.code + '/');
     await phone.waitForSelector('#file', { state: 'attached' });
@@ -426,7 +441,8 @@ const FREE_PROFILE = {
     );
 
     await until(
-      () => shared.page.evaluate(() => Library.playlists().some(p => p.name === 'From The Phone')),
+      () =>
+        shared.page.evaluate(() => Library.playlists().some((p) => p.name === 'From The Phone')),
       'playlist on the TV'
     );
 
@@ -439,7 +455,7 @@ const FREE_PROFILE = {
     await page.evaluate(() => {
       window.__signin = null;
 
-      Account.signIn(err => {
+      Account.signIn((err) => {
         window.__signin = err ? err.message : 'ok';
       });
     });
@@ -544,7 +560,7 @@ const FREE_PROFILE = {
     await page.evaluate(() => {
       const b = [].slice
         .call(document.querySelectorAll('button'))
-        .filter(x => x.textContent.trim() === 'Cancel')[0];
+        .filter((x) => x.textContent.trim() === 'Cancel')[0];
 
       if (b) b.click();
     });
@@ -554,16 +570,22 @@ const FREE_PROFILE = {
   });
 
   await test('card artwork loads on an engine without isIntersecting (webOS 4)', async () => {
-    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE, chromium53: true });
+    const { ctx, page } = await newPage(browser, {
+      seed: FREE_PROFILE,
+      chromium53: true
+    });
 
     await page.waitForFunction(() => window.UI && UI.current && UI.current() === 'home');
 
     const probe = await page.evaluate(
       () =>
-        new Promise(resolve => {
-          const o = new IntersectionObserver(es => {
+        new Promise((resolve) => {
+          const o = new IntersectionObserver((es) => {
             o.disconnect();
-            resolve({ has: 'isIntersecting' in es[0], ratio: es[0].intersectionRatio });
+            resolve({
+              has: 'isIntersecting' in es[0],
+              ratio: es[0].intersectionRatio
+            });
           });
 
           o.observe(document.body);
@@ -586,7 +608,7 @@ const FREE_PROFILE = {
       UI.lazy(box);
 
       for (let i = 0; i < 40 && box.firstChild.hasAttribute('data-bg'); i++)
-        await new Promise(r => setTimeout(r, 50));
+        await new Promise((r) => setTimeout(r, 50));
 
       return box.firstChild.style.backgroundImage;
     });
@@ -601,7 +623,7 @@ const FREE_PROFILE = {
     await page.waitForFunction(() => window.UI && UI.current && UI.current() === 'home');
 
     await page.evaluate(
-      list => Playback.play(list, 1, { kind: 'mine', name: 'Mix' }),
+      (list) => Playback.play(list, 1, { kind: 'mine', name: 'Mix' }),
       [audius('a1', 'One'), audius('a2', 'Two'), audius('a3', 'Three')]
     );
 
@@ -627,7 +649,7 @@ const FREE_PROFILE = {
               name: Playback.state.track.name,
               paused: Playback.state.paused,
               pos: Playback.position(),
-              q: Playback.queue().map(t => t.name),
+              q: Playback.queue().map((t) => t.name),
               i: Playback.index(),
               bar: document.querySelector('.btitle').textContent
             }
@@ -709,7 +731,15 @@ const FREE_PROFILE = {
     };
 
     const seed = {
-      'g:profiles': [{ id: 'u1', name: 'Tester', color: '#1ed760', created: 1, spotify: true }],
+      'g:profiles': [
+        {
+          id: 'u1',
+          name: 'Tester',
+          color: '#1ed760',
+          created: 1,
+          spotify: true
+        }
+      ],
       'g:lastProfile': 'u1',
       'p:u1:spotify': { refresh_token: 'RT', clientId: KEY, linkedAt: 1 },
       'p:u1:resume': {
@@ -776,14 +806,26 @@ const FREE_PROFILE = {
 
     const log = await page.evaluate(() => Log.lines());
 
-    ok(log.some(l => /^\(before reload\) .* start /.test(l)), 'log from before the reload is kept');
-    ok(log.some(l => / page was reloaded$/.test(l)), 'says the page was reloaded');
+    ok(
+      log.some((l) => /^\(before reload\) .* start /.test(l)),
+      'log from before the reload is kept'
+    );
+    ok(
+      log.some((l) => / page was reloaded$/.test(l)),
+      'says the page was reloaded'
+    );
 
     await page.evaluate(() => UI.back());
     eq(await page.evaluate(() => UI.current()), 'home', 'back');
 
     await page.evaluate(() =>
-      localStorage.setItem('p:u1:nav', JSON.stringify([['home', null], ['gone', 1]]))
+      localStorage.setItem(
+        'p:u1:nav',
+        JSON.stringify([
+          ['home', null],
+          ['gone', 1]
+        ])
+      )
     );
 
     await page.reload();
@@ -794,7 +836,15 @@ const FREE_PROFILE = {
 
   await test('a song from search plays a mix of that artist and your own songs', async () => {
     const seed = {
-      'g:profiles': [{ id: 'u1', name: 'Tester', color: '#1ed760', created: 1, spotify: true }],
+      'g:profiles': [
+        {
+          id: 'u1',
+          name: 'Tester',
+          color: '#1ed760',
+          created: 1,
+          spotify: true
+        }
+      ],
       'g:lastProfile': 'u1',
       'p:u1:spotify': { refresh_token: 'RT', clientId: KEY, linkedAt: 1 }
     };
@@ -815,39 +865,45 @@ const FREE_PROFILE = {
         };
       }
 
-      const band = [1, 2, 3, 4, 5].map(n => song('b' + n, 'Band Song ' + n, 'Band', 'band'));
+      const band = [1, 2, 3, 4, 5].map((n) => song('b' + n, 'Band Song ' + n, 'Band', 'band'));
       const remaster = song('b1x', 'Band Song 1', 'Band', 'band');
       const stranger = song('x1', 'Not Theirs', 'Someone Else', 'else');
       const top = [song('t1', 'Top One', 'Other', 'o'), song('t2', 'Top Two', 'Other', 'o')];
       const liked = [song('l1', 'Liked One', 'Other', 'o'), band[0]];
 
-      SpotifyApi.get = path => {
+      SpotifyApi.get = (path) => {
         if (path.indexOf('/search') === 0) {
           const first = path.indexOf('offset=0') > 0;
 
-          return Promise.resolve({ tracks: { items: first ? band.concat(stranger) : [remaster] } });
+          return Promise.resolve({
+            tracks: { items: first ? band.concat(stranger) : [remaster] }
+          });
         }
 
         if (path.indexOf('/me/top/tracks') === 0) return Promise.resolve({ items: top });
         return Promise.reject(new Error('unexpected ' + path));
       };
 
-      SpotifyApi.getAll = path => {
+      SpotifyApi.getAll = (path) => {
         if (path.indexOf('/me/tracks') === 0)
-          return Promise.resolve(liked.map(t => ({ track: t })));
+          return Promise.resolve(liked.map((t) => ({ track: t })));
 
         return Promise.reject(new Error('unexpected ' + path));
       };
 
       Cat.clear();
 
-      return Cat.radio(Cat.track(band[0])).then(list =>
-        list.map(t => ({ uri: t.uri, name: t.name, artist: t.artist_names[0] }))
+      return Cat.radio(Cat.track(band[0])).then((list) =>
+        list.map((t) => ({
+          uri: t.uri,
+          name: t.name,
+          artist: t.artist_names[0]
+        }))
       );
     });
 
-    const uris = mix.map(t => t.uri);
-    const names = mix.map(t => t.name);
+    const uris = mix.map((t) => t.uri);
+    const names = mix.map((t) => t.name);
 
     eq(mix[0].uri, 'spotify:track:b1', 'picked song first');
     eq(mix[1].artist + mix[2].artist, 'BandBand', 'two more by the artist next');
@@ -856,7 +912,7 @@ const FREE_PROFILE = {
     eq(new Set(names).size, names.length, 'no remaster of a song already in');
     ok(uris.indexOf('spotify:track:x1') < 0, 'leaves out other artists from the search');
 
-    ['b2', 'b3', 'b4', 'b5', 't1', 't2', 'l1'].forEach(id =>
+    ['b2', 'b3', 'b4', 'b5', 't1', 't2', 'l1'].forEach((id) =>
       ok(uris.indexOf('spotify:track:' + id) > 0, id + ' in the mix')
     );
 
@@ -869,10 +925,13 @@ const FREE_PROFILE = {
 
     await page.waitForFunction(() => window.UI && UI.current && UI.current() === 'home');
 
-    await page.evaluate(t => {
-      Playback.play([t], 0, { name: 'Test' });
-      UI.openPlayer();
-    }, audius('a1', 'Song'));
+    await page.evaluate(
+      (t) => {
+        Playback.play([t], 0, { name: 'Test' });
+        UI.openPlayer();
+      },
+      audius('a1', 'Song')
+    );
 
     await page.waitForSelector('.player .t-beat');
 
@@ -885,7 +944,9 @@ const FREE_PROFILE = {
 
         return {
           on: player.classList.contains('beat-on'),
-          look: ['lights', 'corners', 'edges'].filter(l => player.classList.contains('beat-' + l)).join(),
+          look: ['lights', 'corners', 'edges']
+            .filter((l) => player.classList.contains('beat-' + l))
+            .join(),
           toast: toast.textContent
         };
       });
@@ -894,12 +955,21 @@ const FREE_PROFILE = {
 
     for (let i = 0; i < 5; i++) seen.push(await press());
 
-    eq(seen.map(s => s.on + ' ' + s.look).join(' | '),
-      'true lights | true corners | true edges | false edges | true lights', 'cycle');
+    eq(
+      seen.map((s) => s.on + ' ' + s.look).join(' | '),
+      'true lights | true corners | true edges | false edges | true lights',
+      'cycle'
+    );
 
     // free songs have no beat data, and saying so beats naming the look
-    eq(seen.map(s => s.toast).slice(0, 4).join(' | '),
-      'Beat not available for this song | Beat: Corners | Beat: Edges | Beat off', 'popups');
+    eq(
+      seen
+        .map((s) => s.toast)
+        .slice(0, 4)
+        .join(' | '),
+      'Beat not available for this song | Beat: Corners | Beat: Edges | Beat off',
+      'popups'
+    );
 
     eq(await page.evaluate(() => Store.get('player').look), 'lights', 'look remembered');
     await ctx.close();
@@ -915,11 +985,11 @@ const FREE_PROFILE = {
     songs[0].duration = 20000;
 
     // a short first song is skipped, the full-length one plays
-    const played = await page.evaluate(list => {
+    const played = await page.evaluate((list) => {
       Playback.skipUnder(30000);
       Playback.play(list, 0, { name: 'Album' });
 
-      return new Promise(done => setTimeout(() => done(Playback.state.track.name), 600));
+      return new Promise((done) => setTimeout(() => done(Playback.state.track.name), 600));
     }, songs);
 
     eq(played, 'Real Song', 'left the skit out');
@@ -930,7 +1000,7 @@ const FREE_PROFILE = {
     // the timer runs on the clock, so a tiny one proves it fires and pauses
     const slept = await page.evaluate(
       () =>
-        new Promise(done => {
+        new Promise((done) => {
           Playback.on('sleep', () => done({ left: Playback.sleepLeft() }));
           Playback.sleep(1200);
         })
@@ -959,14 +1029,14 @@ const FREE_PROFILE = {
     songs[0].explicit = true;
 
     // it must never start, not start and then get skipped
-    const played = await page.evaluate(list => {
+    const played = await page.evaluate((list) => {
       const seen = [];
 
-      Playback.on('track', t => t && seen.push(t.name));
+      Playback.on('track', (t) => t && seen.push(t.name));
       Playback.skipExplicit(true);
       Playback.play(list, 0, { name: 'Album' });
 
-      return new Promise(done =>
+      return new Promise((done) =>
         setTimeout(() => done({ now: Playback.state.track.name, seen: seen }), 600)
       );
     }, songs);
@@ -974,24 +1044,27 @@ const FREE_PROFILE = {
     eq(played.now, 'Clean One', 'left the explicit song out');
     eq(played.seen.join(), 'Clean One', 'the explicit one never played at all');
 
-    const stays = await page.evaluate(list => {
+    const stays = await page.evaluate((list) => {
       Playback.skipExplicit(false);
       Playback.play(list, 0, { name: 'Album' });
 
-      return new Promise(done => setTimeout(() => done(Playback.state.track.name), 600));
+      return new Promise((done) => setTimeout(() => done(Playback.state.track.name), 600));
     }, songs);
 
     eq(stays, 'Rude One', 'plays it when the setting is off');
 
-    const tag = await page.evaluate(list => {
+    const tag = await page.evaluate((list) => {
       Playback.play(list, 0, { name: 'Album' });
       UI.go('queue');
 
-      return new Promise(done =>
+      return new Promise((done) =>
         setTimeout(() => {
           const badge = document.querySelector('.tracks .ex');
 
-          done({ there: !!badge, display: badge && getComputedStyle(badge).display });
+          done({
+            there: !!badge,
+            display: badge && getComputedStyle(badge).display
+          });
         }, 900)
       );
     }, songs);
@@ -1010,22 +1083,54 @@ const FREE_PROFILE = {
     await ctx.close();
   });
 
+  await test('the marketplace lists the three built-in extensions and can remove them', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await page.waitForFunction(() => window.Ext && UI.current() === 'home');
+
+    const names = await page.evaluate(() => {
+      UI.go('market', 'extensions');
+
+      return [].slice.call(document.querySelectorAll('.set-row .t')).map(e => e.textContent);
+    });
+
+    eq(names.join(' | '), 'Sleep timer | Skip very short songs | Queue time left', 'the three');
+    eq(await page.evaluate(() => Ext.tweakOn('sleep')), true, 'on to start with');
+
+    await page.evaluate(() => document.querySelectorAll('.set-row')[0].click());
+    eq(await page.evaluate(() => Ext.tweakOn('sleep')), false, 'removed');
+
+    // the setting goes away with it
+    const rows = await page.evaluate(() => {
+      UI.go('settings');
+
+      return [].slice.call(document.querySelectorAll('.set-row .t')).map(e => e.textContent);
+    });
+
+    ok(!rows.some(t => /Sleep timer/.test(t)), 'no sleep row left: ' + rows.join());
+    ok(rows.some(t => /Skip very short songs/.test(t)), 'the other one stays');
+    await ctx.close();
+  });
+
   await test('the queue page says how much time is left', async () => {
     const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
 
     await page.waitForFunction(() => window.Playback && UI.current() === 'home');
 
-    await page.evaluate(list => {
-      Playback.play(list, 0, { name: 'Album' });
-      UI.go('queue');
-    }, [audius('a1', 'One'), audius('a2', 'Two'), audius('a3', 'Three')]);
+    await page.evaluate(
+      (list) => {
+        Playback.play(list, 0, { name: 'Album' });
+        UI.go('queue');
+      },
+      [audius('a1', 'One'), audius('a2', 'Two'), audius('a3', 'Three')]
+    );
 
     const head = await until(
       () =>
         page.evaluate(() => {
           const hs = [].slice.call(document.querySelectorAll('.sub-h'));
 
-          return hs.map(h => h.textContent).filter(t => /Next up/.test(t))[0] || null;
+          return hs.map((h) => h.textContent).filter((t) => /Next up/.test(t))[0] || null;
         }),
       'queue header'
     );
@@ -1103,13 +1208,15 @@ const FREE_PROFILE = {
         body: JSON.stringify(body)
       });
 
-    await ctx.route(/reccobeats|musicbrainz|acousticbrainz/, route => {
+    await ctx.route(/reccobeats|musicbrainz|acousticbrainz/, (route) => {
       const u = route.request().url();
 
       lookups++;
 
       if (/audio-features/.test(u))
-        return json(route, 200, { content: [{ tempo: 120, energy: 0.8, valence: 0.5 }] });
+        return json(route, 200, {
+          content: [{ tempo: 120, energy: 0.8, valence: 0.5 }]
+        });
 
       if (/musicbrainz/.test(u)) mbHits++;
 
@@ -1129,7 +1236,11 @@ const FREE_PROFILE = {
 
     await until(() => page.evaluate(() => typeof Beat !== 'undefined'), 'app');
 
-    const song = { uri: 'spotify:track:abc123', duration: 200000, isrc: 'XX0000000001' };
+    const song = {
+      uri: 'spotify:track:abc123',
+      duration: 200000,
+      isrc: 'XX0000000001'
+    };
     const grid = () => page.evaluate(() => Beat.status().grid);
     const toast = () =>
       page.evaluate(() => {
@@ -1140,7 +1251,7 @@ const FREE_PROFILE = {
         return text;
       });
 
-    await page.evaluate(t => {
+    await page.evaluate((t) => {
       Beat.enable(true);
       Beat.onTrack(t);
     }, song);
@@ -1152,19 +1263,33 @@ const FREE_PROFILE = {
       Beat.turnedOn();
     });
 
-    await until(() => mbHits > 0 && grid().then(g => g === undefined), 'retry state after outage');
-    await until(() => toast().then(t => t === 'Beat not available for this song'), 'says so after turning it on');
-    eq(await page.evaluate(() => 'grid' in JSON.parse(localStorage.getItem('g:feat')).abc123), false, 'outage not cached');
+    await until(
+      () => mbHits > 0 && grid().then((g) => g === undefined),
+      'retry state after outage'
+    );
+    await until(
+      () => toast().then((t) => t === 'Beat not available for this song'),
+      'says so after turning it on'
+    );
+    eq(
+      await page.evaluate(() => 'grid' in JSON.parse(localStorage.getItem('g:feat')).abc123),
+      false,
+      'outage not cached'
+    );
 
     mbDown = false;
-    await page.evaluate(t => Beat.onTrack(t), song);
-    await until(() => grid().then(g => !!g), 'grid found');
-    eq(JSON.stringify(await grid()), JSON.stringify({ p: 500, o: 310 }), 'grid from the clean matching file');
+    await page.evaluate((t) => Beat.onTrack(t), song);
+    await until(() => grid().then((g) => !!g), 'grid found');
+    eq(
+      JSON.stringify(await grid()),
+      JSON.stringify({ p: 500, o: 310 }),
+      'grid from the clean matching file'
+    );
     eq(await toast(), '', 'quiet when the beat is known');
 
     const gaps = await page.evaluate(
       () =>
-        new Promise(done => {
+        new Promise((done) => {
           const el = document.createElement('div'),
             seen = [],
             start = performance.now();
@@ -1190,6 +1315,13 @@ const FREE_PROFILE = {
 
           Beat.attach(el);
 
+          // the tv stutters on a heavy repaint; a missed beat must not fire late and bunch up
+          setTimeout(() => {
+            const until = performance.now() + 400;
+
+            while (performance.now() < until);
+          }, 3000);
+
           setTimeout(() => {
             clearInterval(sync);
             Playback.state.paused = true;
@@ -1199,7 +1331,13 @@ const FREE_PROFILE = {
     );
 
     ok(gaps.length >= 8, 'flashes keep coming: ' + gaps.length);
-    ok(gaps.every(d => d > 465 && d < 535), 'evenly spaced through position wobble: ' + gaps);
+    ok(
+      gaps.every((d) => d > 465),
+      'never bunches up, even after a stall: ' + gaps
+    );
+
+    // the stall can cost one beat; the rest stay on the grid
+    ok(gaps.filter((d) => d > 535).length <= 1, 'back on the beat straight after: ' + gaps);
 
     await page.evaluate(() => Beat.onTrack({ uri: 'audius:track:1', duration: 200000 }));
     eq(await toast(), '', 'no popup on song changes');
@@ -1211,7 +1349,15 @@ const FREE_PROFILE = {
 
   await test('the Spotify app volume slider moves the TV volume, TuneDeck stays at full', async () => {
     const seed = {
-      'g:profiles': [{ id: 'u1', name: 'Tester', color: '#1ed760', created: 1, spotify: true }],
+      'g:profiles': [
+        {
+          id: 'u1',
+          name: 'Tester',
+          color: '#1ed760',
+          created: 1,
+          spotify: true
+        }
+      ],
       'g:lastProfile': 'u1',
       'p:u1:spotify': { refresh_token: 'RT', clientId: KEY, linkedAt: 1 }
     };
@@ -1324,12 +1470,16 @@ const FREE_PROFILE = {
 
     const { ctx, page } = await newPage(browser, { seed });
 
-    await ctx.route('https://sdk.scdn.co/spotify-player.js', r =>
+    await ctx.route('https://sdk.scdn.co/spotify-player.js', (r) =>
       r.fulfill({ status: 200, contentType: 'text/javascript', body: fakeSdk })
     );
 
-    await ctx.route('https://sdk.scdn.co/embedded/index.js', r =>
-      r.fulfill({ status: 200, contentType: 'text/javascript', body: fakeFrame })
+    await ctx.route('https://sdk.scdn.co/embedded/index.js', (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'text/javascript',
+        body: fakeFrame
+      })
     );
 
     await page.waitForFunction(() => window.Playback);
@@ -1346,7 +1496,8 @@ const FREE_PROFILE = {
       PalmServiceBridge.prototype = Object.create(Bridge.prototype);
 
       PalmServiceBridge.prototype.call = function (uri, params) {
-        if (uri.indexOf('luna://com.webos.audio/') !== 0) return Bridge.prototype.call.apply(this, arguments);
+        if (uri.indexOf('luna://com.webos.audio/') !== 0)
+          return Bridge.prototype.call.apply(this, arguments);
 
         var self = this,
           method = uri.split('/').pop();
@@ -1355,7 +1506,13 @@ const FREE_PROFILE = {
 
         if (method === 'getVolume') {
           window.tvVolume = function (v) {
-            self.onservicecallback(JSON.stringify({ returnValue: true, subscribed: true, volume: v }));
+            self.onservicecallback(
+              JSON.stringify({
+                returnValue: true,
+                subscribed: true,
+                volume: v
+              })
+            );
           };
 
           setTimeout(function () {
@@ -1373,40 +1530,59 @@ const FREE_PROFILE = {
       Playback.initSpotify();
     });
 
-    const inFrame = fn =>
-      page.evaluate(fn => {
+    const inFrame = (fn) =>
+      page.evaluate((fn) => {
         var el = document.querySelector('iframe'),
-          w = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow').get.call(el),
+          w = Object.getOwnPropertyDescriptor(
+            HTMLIFrameElement.prototype,
+            'contentWindow'
+          ).get.call(el),
           real = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume').get;
 
         return new Function('w', 'real', 'return (' + fn + ')(w, real)')(w, real);
       }, String(fn));
 
-    const count = m => page.evaluate(m => tvCalls.filter(c => c === m).length, m);
+    const count = (m) => page.evaluate((m) => tvCalls.filter((c) => c === m).length, m);
 
     await until(() => page.evaluate(() => Playback.spotify().status === 'ready'), 'sdk ready');
-    await until(() => inFrame(w => w.fakeLogical() === 0.3), 'phone slider synced to the TV volume');
+    await until(
+      () => inFrame((w) => w.fakeLogical() === 0.3),
+      'phone slider synced to the TV volume'
+    );
     eq(await inFrame((w, real) => real.call(w.fakeAudio)), 1, 'TuneDeck audio at full');
-    await until(() => inFrame(w => w.fakeReported() === 0.3), 'Spotify told about the synced volume');
+    await until(
+      () => inFrame((w) => w.fakeReported() === 0.3),
+      'Spotify told about the synced volume'
+    );
 
-    await inFrame(w => w.fakeRemote(0.35));
+    await inFrame((w) => w.fakeRemote(0.35));
     await until(async () => (await count('volumeUp')) === 5, '5 steps up');
-    await until(() => inFrame(w => w.fakeReported() === 0.35), 'Spotify told about the new volume');
+    await until(
+      () => inFrame((w) => w.fakeReported() === 0.35),
+      'Spotify told about the new volume'
+    );
 
-    await inFrame(w => w.fakeRemote(0.32));
+    await inFrame((w) => w.fakeRemote(0.32));
     await until(async () => (await count('volumeDown')) === 3, '3 steps down');
     eq(await inFrame((w, real) => real.call(w.fakeAudio)), 1, 'still at full');
 
     await page.evaluate(() => tvVolume(50));
-    await until(() => inFrame(w => w.fakeLogical() === 0.5), 'TV remote change shows on the phone slider');
+    await until(
+      () => inFrame((w) => w.fakeLogical() === 0.5),
+      'TV remote change shows on the phone slider'
+    );
     await sleep(300);
     eq((await count('volumeUp')) + (await count('volumeDown')), 8, 'no echo back to the TV');
 
     await page.evaluate(() => Playback.tvVolume(false));
-    await inFrame(w => w.fakeRemote(0.2));
+    await inFrame((w) => w.fakeRemote(0.2));
     await sleep(300);
     eq(await count('volumeDown'), 3, 'switched off: TV left alone');
-    eq(await inFrame((w, real) => Math.round(real.call(w.fakeAudio) * 100)), 20, 'switched off: TuneDeck volume follows');
+    eq(
+      await inFrame((w, real) => Math.round(real.call(w.fakeAudio) * 100)),
+      20,
+      'switched off: TuneDeck volume follows'
+    );
 
     await ctx.close();
   });
@@ -1415,7 +1591,7 @@ const FREE_PROFILE = {
   bridge.kill();
   console.log(failed ? failed + ' of ' + count + ' FAILED' : 'all ' + count + ' passed');
   process.exit(failed ? 1 : 0);
-})().catch(e => {
+})().catch((e) => {
   console.error(e);
   process.exit(1);
 });
