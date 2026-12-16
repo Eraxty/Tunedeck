@@ -1478,6 +1478,33 @@ h3 {
   display: flex;
   flex-direction: column;
 }
+.next-left {
+  margin-top: 12px;
+  font-size: 17px;
+  color: rgba(255, 255, 255, 0.72);
+}
+.dbody .notes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dbody .notes li {
+  position: relative;
+  margin-bottom: 14px;
+  padding-left: 26px;
+  font-size: 21px;
+  line-height: 1.4;
+}
+.dbody .notes li:before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 11px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--spice-button);
+}
 .about {
   padding: 0;
   overflow: hidden;

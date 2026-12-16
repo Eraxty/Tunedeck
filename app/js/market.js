@@ -462,7 +462,7 @@ var Ext = (function () {
       id: 'queuetime',
       name: 'Queue time left',
       by: 'Theblockbuster1',
-      desc: 'The queue page shows how long is left to play.'
+      desc: 'The queue page and the player panel show how long the queue runs for, this song included.'
     }
   ];
 

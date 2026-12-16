@@ -756,6 +756,40 @@ var UI = (function () {
     return d;
   }
 
+  var firstRun = false;
+
+  var NOTES = {
+    '0.7.0': [
+      'Extensions live in the Marketplace again, rebuilt to run on the TV: a sleep timer, skipping very short songs, and the time left in the queue. Add the ones you want, remove them whenever.',
+      'Settings can leave explicit songs out of anything that plays, and hide the E tag.',
+      'In the queue, the arrow on a song moves it up one place. The plus adds a song to the queue or a playlist.',
+      'The beat flash keeps time better, and the Beat button cycles three looks.'
+    ]
+  };
+
+  function whatsNew() {
+    var v = CFG.version,
+      seen = Store.gget('seenNotes', null);
+
+    if (seen === v || !NOTES[v]) return;
+
+    Store.gset('seenNotes', v);
+
+    // a fresh install has nothing to catch up on
+    if (!seen && firstRun) return;
+
+    var body =
+      '<ul class="notes"><li>' +
+      NOTES[v]
+        .map(function (n) {
+          return esc(n);
+        })
+        .join('</li><li>') +
+      '</li></ul>';
+
+    dialog('New in ' + v, body, [{ label: 'OK', back: true }]);
+  }
+
   function confirmExit() {
     dialog('Leave TuneDeck?', '<p class="dim">Music stops when you leave.</p>', [
       { label: 'Stay' },
@@ -1723,7 +1757,7 @@ var UI = (function () {
       Icon('plus', 28) +
       '</button></div>' +
       '<button class="npv-card lyr-card f"><div class="card-head"><span>Lyrics</span><span class="card-act">Show</span></div><div class="lyr-mini"><p class="lm-msg">Looking for lyrics…</p></div></button>' +
-      '<div class="npv-card next-card"><div class="card-head"><span>Next in queue</span></div><div class="next-body"></div></div>' +
+      '<div class="npv-card next-card"><div class="card-head"><span>Next in queue</span></div><div class="next-body"></div><div class="next-left"></div></div>' +
       '<button class="npv-card about f"><div class="card-head"><span>' +
       (t.episode ? 'About the show' : 'About the artist') +
       '</span></div><div class="about-body"><div class="about-name">' +
@@ -1788,12 +1822,17 @@ var UI = (function () {
   function paintQueueLeft() {
     if (!npvOpen) return;
 
-    var head = $('.next-card .card-head span', els.npv);
+    var el = $('.next-card .next-left', els.npv);
 
-    if (head) head.textContent = 'Next in queue' + queueLeft();
+    if (!el) return;
+
+    var s = queueLeft();
+
+    el.textContent = s;
+    el.style.display = s ? '' : 'none';
   }
 
-  // how long the rest of the queue runs for, as the queue page shows it
+  // the whole queue, this song included, not the song named above it
   function queueLeft() {
     if (!Ext.tweakOn('queuetime')) return '';
 
@@ -1806,7 +1845,7 @@ var UI = (function () {
       return n + (t.duration || 0);
     }, Math.max(0, Playback.duration() - Playback.position()));
 
-    return ms ? ' · ' + fmt(ms) + ' left' : '';
+    return ms ? fmt(ms) + ' left in the queue' : '';
   }
 
   function fillNext() {
@@ -2371,6 +2410,7 @@ var UI = (function () {
   }
 
   function init() {
+    firstRun = !Store.get('nav', null);
     els.top = $('#top');
     els.lib = $('#lib');
     els.main = $('#main');
@@ -2470,6 +2510,7 @@ var UI = (function () {
     onState(Playback.state);
     setNpv(true);
     setInterval(tick, 250);
+    setTimeout(whatsNew, 1200);
   }
 
   return {

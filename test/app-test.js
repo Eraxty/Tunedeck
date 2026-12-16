@@ -1320,20 +1320,87 @@ const FREE_PROFILE = {
     );
 
     // two 90s songs still to come, plus what is left of the one playing
-    ok(/· 2 songs · \d+:\d\d left$/.test(head), 'header: ' + head);
+    ok(/· 2 songs · \d+:\d\d left in the queue$/.test(head), 'header: ' + head);
 
     const card = await until(
       () =>
         page.evaluate(() => {
-          const h = document.querySelector('.next-card .card-head span');
+          const el = document.querySelector('.next-card .next-left');
 
-          return h && /left/.test(h.textContent) ? h.textContent : null;
+          return el && el.textContent ? el.textContent : null;
         }),
       'the player queue card shows it too'
     );
 
-    ok(/^Next in queue · \d+:\d\d left$/.test(card), 'card: ' + card);
+    // the time sits under the song, not beside its name, so it reads as the queue's
+    ok(/^\d+:\d\d left in the queue$/.test(card), 'card: ' + card);
+
+    const head2 = await page.evaluate(
+      () => document.querySelector('.next-card .card-head span').textContent
+    );
+
+    eq(head2, 'Next in queue', 'the card head names the song below it only');
     await ctx.close();
+  });
+
+  await test('what is new shows once after an update and not on a fresh install', async () => {
+    const seed = Object.assign({}, FREE_PROFILE, { 'p:u1:nav': [['home']] });
+    const { ctx, page } = await newPage(browser, { seed });
+
+    const title = await until(
+      () =>
+        page.evaluate(() => {
+          const d = document.querySelector('.dialog-layer .dialog h2');
+
+          return d ? d.textContent : null;
+        }),
+      'the notes box'
+    );
+
+    ok(/^New in \d+\.\d+\.\d+$/.test(title), 'title: ' + title);
+
+    const lines = await page.evaluate(
+      () => document.querySelectorAll('.dialog-layer .notes li').length
+    );
+
+    ok(lines > 1, 'it lists the changes, lines: ' + lines);
+    await page.evaluate(() => document.querySelector('.dialog-layer .dbtns .pill').click());
+
+    const gone = await page.evaluate(() => !document.querySelector('.dialog-layer'));
+
+    ok(gone, 'OK closes it');
+
+    const version = await page.evaluate(() => CFG.version);
+    const seen = await page.evaluate(() => Store.gget('seenNotes', null));
+
+    eq(seen, version, 'the version is remembered');
+    await ctx.close();
+
+    const second = await newPage(browser, {
+      seed: Object.assign({}, seed, { 'g:seenNotes': version })
+    });
+
+    await second.page.waitForFunction(() => window.UI && UI.current());
+    await second.page.waitForTimeout(1600);
+
+    ok(
+      await second.page.evaluate(() => !document.querySelector('.dialog-layer')),
+      'it stays away the next time'
+    );
+
+    await second.ctx.close();
+
+    const fresh = await newPage(browser, { seed: FREE_PROFILE });
+
+    await fresh.page.waitForFunction(() => window.UI && UI.current());
+    await fresh.page.waitForTimeout(1600);
+
+    ok(
+      await fresh.page.evaluate(() => !document.querySelector('.dialog-layer')),
+      'a fresh install does not get it'
+    );
+
+    await fresh.ctx.close();
   });
 
   await test('lyrics with word timings show as plain lines, without <mm:ss> tags', async () => {

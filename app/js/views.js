@@ -1392,7 +1392,7 @@
               ' · ' +
               rest.length +
               ' songs' +
-              (left ? ' · ' + UI.fmt(left) + ' left' : '')
+              (left ? ' · ' + UI.fmt(left) + ' left in the queue' : '')
           )
         );
 
