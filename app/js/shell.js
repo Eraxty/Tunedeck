@@ -1740,6 +1740,30 @@ var UI = (function () {
       );
   }
 
+  function paintQueueLeft() {
+    if (!npvOpen) return;
+
+    var head = $('.next-card .card-head span', els.npv);
+
+    if (head) head.textContent = 'Next in queue' + queueLeft();
+  }
+
+  // how long the rest of the queue runs for, as the queue page shows it
+  function queueLeft() {
+    if (!Ext.tweakOn('queuetime')) return '';
+
+    var q = Playback.queue(),
+      rest = q.slice(Playback.index() + 1);
+
+    if (!rest.length) return '';
+
+    var ms = rest.reduce(function (n, t) {
+      return n + (t.duration || 0);
+    }, Math.max(0, Playback.duration() - Playback.position()));
+
+    return ms ? ' · ' + fmt(ms) + ' left' : '';
+  }
+
   function fillNext() {
     var nb = $('.next-body', els.npv);
 
@@ -1751,6 +1775,7 @@ var UI = (function () {
 
     if (nb._key === key) return;
     nb._key = key;
+
 
     nb.innerHTML = n
       ? '<div class="next-item"><span class="tc"' +
@@ -2292,6 +2317,8 @@ var UI = (function () {
 
         for (i = 0; i < fills.length; i++)
           if (!fills[i]._drag) fills[i].style.transform = 'scaleX(' + f.toFixed(4) + ')';
+
+        paintQueueLeft();
       }
 
       lyricTick(p);

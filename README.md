@@ -69,7 +69,7 @@ and I love OSS
 
 - Color themes from Spicetify community, saved for the current profile
 - Three Spicetify extensions rebuilt for the TV: a sleep timer, skipping very short songs, and time
-  left on the queue. Each one can be removed in the Marketplace
+  left on the queue. None of them are on until you add them in the Marketplace
 
 ## Installation
 
@@ -170,7 +170,7 @@ the app using your lg remote just like you do with other apps on the TV.
   account as an additional user in the “Users and access” section of the dashboard.
 
 - **Marketplace Extensions**: the Extensions tab lists three, and they are TuneDeck's own: sleep timer,
-  skipping very short songs, time left on the queue. Remove any of them there. You can no longer download
+  skipping very short songs, time left on the queue. Add or remove them there; they start removed. You can no longer download
   the Spicetify ones. They poke at Spotify's desktop app and did nothing here. See THIRD_PARTY_NOTICES.md
   for who wrote the originals.
 

@@ -1036,7 +1036,7 @@ var Playback = (function () {
 
   function skipUnder(ms) {
     if (ms != null) Store.set('skipUnder', ms);
-    return Store.get('skipUnder', 0);
+    return Store.get('skipUnder', 45000);
   }
 
   function skipExplicit(on) {

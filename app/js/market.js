@@ -466,8 +466,9 @@ var Ext = (function () {
     }
   ];
 
+  // nothing is added until you ask for it in the marketplace
   function tweakOn(id) {
-    return Store.get('tweaks', {})[id] !== false;
+    return Store.get('tweaks', {})[id] === true;
   }
 
   function setTweak(id, on) {

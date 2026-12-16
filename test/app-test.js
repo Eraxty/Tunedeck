@@ -986,14 +986,17 @@ const FREE_PROFILE = {
 
     // a short first song is skipped, the full-length one plays
     const played = await page.evaluate((list) => {
-      Playback.skipUnder(30000);
+      Ext.setTweak('short', true);
       Playback.play(list, 0, { name: 'Album' });
 
       return new Promise((done) => setTimeout(() => done(Playback.state.track.name), 600));
     }, songs);
 
-    eq(played, 'Real Song', 'left the skit out');
-    eq(await page.evaluate(() => Store.get('skipUnder')), 30000, 'threshold kept');
+    eq(played, 'Real Song', 'left the skit out with no length set');
+    eq(await page.evaluate(() => Playback.skipUnder()), 45000, 'starts at 45 seconds');
+
+    await page.evaluate(() => Playback.skipUnder(30000));
+    eq(await page.evaluate(() => Store.get('skipUnder')), 30000, 'and can be changed');
 
     await page.evaluate(() => Playback.skipUnder(0));
 
@@ -1195,7 +1198,7 @@ const FREE_PROFILE = {
     });
 
     eq(names.join(' | '), 'Sleep timer | Skip very short songs | Queue time left', 'the three');
-    eq(await page.evaluate(() => Ext.tweakOn('sleep')), true, 'on to start with');
+    eq(await page.evaluate(() => Ext.tweakOn('sleep')), false, 'nothing added to start with');
 
     const after = await page.evaluate(() => {
       const row = document.querySelectorAll('.set-row')[0];
@@ -1209,8 +1212,8 @@ const FREE_PROFILE = {
       };
     });
 
-    eq(after.on, false, 'removed');
-    eq(after.tag, 'Add', 'the button says Add now');
+    eq(after.on, true, 'added');
+    eq(after.tag, 'Remove', 'the button says Remove now');
     eq(after.stillThere, 3, 'the page is not rebuilt under the remote');
 
     // the setting goes away with it
@@ -1220,8 +1223,8 @@ const FREE_PROFILE = {
       return [].slice.call(document.querySelectorAll('.set-row .t')).map(e => e.textContent);
     });
 
-    ok(!rows.some(t => /Sleep timer/.test(t)), 'no sleep row left: ' + rows.join());
-    ok(rows.some(t => /Skip very short songs/.test(t)), 'the other one stays');
+    ok(rows.some(t => /Sleep timer/.test(t)), 'the sleep row appears: ' + rows.join());
+    ok(!rows.some(t => /Skip very short songs/.test(t)), 'the one not added stays away');
     await ctx.close();
   });
 
@@ -1232,6 +1235,7 @@ const FREE_PROFILE = {
 
     await page.evaluate(
       (list) => {
+        Ext.setTweak('queuetime', true);
         Playback.play(list, 0, { name: 'Album' });
         UI.go('queue');
       },
@@ -1250,6 +1254,18 @@ const FREE_PROFILE = {
 
     // two 90s songs still to come, plus what is left of the one playing
     ok(/· 2 songs · \d+:\d\d left$/.test(head), 'header: ' + head);
+
+    const card = await until(
+      () =>
+        page.evaluate(() => {
+          const h = document.querySelector('.next-card .card-head span');
+
+          return h && /left/.test(h.textContent) ? h.textContent : null;
+        }),
+      'the player queue card shows it too'
+    );
+
+    ok(/^Next in queue · \d+:\d\d left$/.test(card), 'card: ' + card);
     await ctx.close();
   });
 
