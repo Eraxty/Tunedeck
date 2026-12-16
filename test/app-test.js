@@ -1343,6 +1343,54 @@ const FREE_PROFILE = {
     await ctx.close();
   });
 
+  await test('the queue page fills in songs that arrive after it opened', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+
+    await page.evaluate(
+      (one) => {
+        Playback.play(one, 0, { name: 'Album' });
+        UI.go('queue');
+      },
+      [audius('a1', 'One')]
+    );
+
+    await until(
+      () => page.evaluate(() => UI.current() === 'queue' && !document.querySelector('.up-btn')),
+      'the page opens with nothing next'
+    );
+
+    // the rest of the queue lands a moment later, the way Spotify hands it over
+    await page.evaluate(
+      (list) => Playback.setQueue(list, true),
+      [audius('a1', 'One'), audius('a2', 'Two'), audius('a3', 'Three')]
+    );
+
+    const rows = await until(
+      () =>
+        page.evaluate(() => {
+          const ups = document.querySelectorAll('#view .up-btn').length;
+
+          return ups ? ups : null;
+        }),
+      'the page catches up'
+    );
+
+    eq(rows, 2, 'both new songs are listed');
+
+    const head = await page.evaluate(
+      () =>
+        [].slice
+          .call(document.querySelectorAll('.sub-h'))
+          .map((h) => h.textContent)
+          .filter((t) => /Next up/.test(t))[0] || ''
+    );
+
+    ok(/2 songs/.test(head), 'header: ' + head);
+    await ctx.close();
+  });
+
   await test('what is new shows once after an update and not on a fresh install', async () => {
     const seed = Object.assign({}, FREE_PROFILE, { 'p:u1:nav': [['home']] });
     const { ctx, page } = await newPage(browser, { seed });

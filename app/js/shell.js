@@ -646,6 +646,7 @@ var UI = (function () {
     els.main.style.removeProperty('--tint');
     views[id](root, arg);
     lazy(vs);
+    if (id === 'queue') qSig = queueSig();
 
     setTimeout(function () {
       if (!Focus.inLayer()) Focus.first(vs);
@@ -756,7 +757,17 @@ var UI = (function () {
     return d;
   }
 
-  var firstRun = false;
+  var firstRun = false,
+    qSig = '';
+
+  function queueSig() {
+    return Playback.queue()
+      .map(function (t) {
+        return t.uri;
+      })
+      .sort()
+      .join();
+  }
 
   var NOTES = {
     '0.7.0': [
@@ -2433,6 +2444,20 @@ var UI = (function () {
         clearTimeout(qT);
         qT = setTimeout(refresh, 900);
       }
+    });
+
+    // spotify hands over the songs after it hands over the one playing, so the page has to catch up
+    Playback.on('queue', function () {
+      if (current !== 'queue') return;
+
+      var sig = queueSig();
+
+      // the same songs in a new order are already on screen
+      if (sig === qSig) return;
+
+      qSig = sig;
+      clearTimeout(qT);
+      qT = setTimeout(refresh, 400);
     });
 
     Playback.on('played', function (e) {
