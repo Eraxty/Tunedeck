@@ -772,6 +772,64 @@ const FREE_PROFILE = {
     await ctx.close();
   });
 
+  await test('a restored Spotify queue shows up before you press play', async () => {
+    const sp = (id, name, ms) => ({
+      uri: 'spotify:track:' + id,
+      id: id,
+      name: name,
+      artist_names: ['Band'],
+      album_name: 'LP',
+      album_cover_url: '',
+      cover_big: '',
+      cover_small: '',
+      duration: ms,
+      src: { source: 'spotify' }
+    });
+
+    const one = sp('a1', 'First', 200000),
+      two = sp('a2', 'Second', 180000),
+      three = sp('a3', 'Third', 240000);
+
+    const seed = {
+      'g:profiles': [{ id: 'u1', name: 'Tester', color: '#1ed760', created: 1, spotify: true }],
+      'g:lastProfile': 'u1',
+      'p:u1:spotify': { refresh_token: 'RT', clientId: KEY, linkedAt: 1 },
+      'p:u1:resume': { engine: 'spotify', track: one, pos: 1000, at: Date.now() },
+      'p:u1:spQueue': [one, two, three],
+      'p:u1:tweaks': { queuetime: true }
+    };
+
+    const { ctx, page } = await newPage(browser, { seed });
+
+    await until(() => page.evaluate(() => !!Playback.state.track), 'restored');
+    await page.evaluate(() => UI.go('queue'));
+
+    const names = await until(
+      () =>
+        page.evaluate(() => {
+          const rows = [].slice.call(document.querySelectorAll('#view .trow .tt'));
+
+          return rows.length > 1 ? rows.map((r) => r.textContent) : null;
+        }),
+      'the queue page lists the songs it remembers'
+    );
+
+    eq(names.join(' | '), 'First | Second | Third', 'all three, paused');
+
+    const next = await until(
+      () =>
+        page.evaluate(() => {
+          const el = document.querySelector('.next-card .next-item .tt');
+
+          return el ? el.textContent : null;
+        }),
+      'the player card names the next one too'
+    );
+
+    eq(next, 'Second', 'next up');
+    await ctx.close();
+  });
+
   await test('a profile without Spotify never gets a Spotify song restored (and the other way round)', async () => {
     const t = {
       uri: 'spotify:track:abc',

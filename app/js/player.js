@@ -34,7 +34,24 @@ var Playback = (function () {
     if (changed) {
       emit('track', t);
       if (t) emit('played', { track: t, context: context });
+      if (isSp()) rememberSp();
     }
+  }
+
+  function rememberSp() {
+    if (!state.track) return;
+
+    var list = Store.get('spQueue', []) || [];
+
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].uri === state.track.uri) {
+        // the list we already know reaches further than the few songs the sdk hands us
+        if (list.length - i > sp.next.length + 1) return Store.set('spQueue', list.slice(i));
+        break;
+      }
+    }
+
+    Store.set('spQueue', [state.track].concat(sp.next));
   }
 
   var sp = {
@@ -1141,6 +1158,21 @@ var Playback = (function () {
     if (document.hidden) save();
   });
 
+  // spotify only tells us what is next once it is playing, so keep the last queue we saw
+  function spRemembered() {
+    var cur = state.track;
+
+    if (!cur) return [];
+
+    var list = Store.get('spQueue', []) || [];
+
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].uri === cur.uri) return [cur].concat(list.slice(i + 1));
+    }
+
+    return [cur].concat(sp.next);
+  }
+
   function restore() {
     var o = Store.get('resume', null),
       replay = readKey(REPLAY_KEY);
@@ -1548,27 +1580,31 @@ var Playback = (function () {
       }
     },
     queue: function () {
-      return isSp() ? (state.track ? [state.track].concat(sp.next) : []) : queue.slice();
+      if (!isSp()) return queue.slice();
+      if (!state.track) return [];
+
+      return sp.next.length ? [state.track].concat(sp.next) : spRemembered();
     },
     fullQueue: function () {
       if (!isSp()) return Promise.resolve(queue.slice());
 
-      return SpotifyApi.get('/me/player/queue').then(
-        function (j) {
-          var cur = j && j.currently_playing ? Cat.track(j.currently_playing) : state.track;
+      return SpotifyApi.get('/me/player/queue').then(function (j) {
+        var cur = j && j.currently_playing ? Cat.track(j.currently_playing) : state.track;
 
-          return [cur]
-            .concat(
-              ((j && j.queue) || []).map(function (t) {
-                return Cat.track(t);
-              })
-            )
-            .filter(Boolean);
-        },
-        function () {
-          return state.track ? [state.track].concat(sp.next) : [];
-        }
-      );
+        var list = [cur]
+          .concat(
+            ((j && j.queue) || []).map(function (t) {
+              return Cat.track(t);
+            })
+          )
+          .filter(Boolean);
+
+        if (list.length < 2) return spRemembered();
+
+        Store.set('spQueue', list.slice(0, 60));
+
+        return list;
+      }, spRemembered);
     },
     index: function () {
       return isSp() ? 0 : idx;
