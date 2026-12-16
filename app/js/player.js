@@ -990,16 +990,39 @@ var Playback = (function () {
 
   function fallAsleep() {
     clearSleep();
+    Log.add('sleep timer stopped the music');
     doPause();
     emit('sleep');
+
+    // spotify can start the next song as we pause it, so make the pause stick
+    var tries = 0;
+
+    sleepTimer = setInterval(function () {
+      if (state.paused || tries++ > 5) {
+        clearInterval(sleepTimer);
+        sleepTimer = 0;
+        return;
+      }
+
+      doPause();
+    }, 600);
   }
 
   // nothing ticks unless the timer is set
   function setSleep(ms) {
     clearSleep();
+    Log.add('sleep timer', ms === 'track' ? 'after this song' : ms ? Math.round(ms / 60000) + ' min' : 'off');
 
     if (ms === 'track') {
       sleepTrack = true;
+
+      // stop as the song ends, rather than a moment into the next one
+      sleepTimer = setInterval(function () {
+        var d = duration();
+
+        if (d && !state.paused && d - position() < 900) fallAsleep();
+      }, 400);
+
       return;
     }
 

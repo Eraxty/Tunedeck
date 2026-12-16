@@ -549,15 +549,23 @@ var Account = (function () {
           esc(t.name) +
           '</span><span class="s">' +
           esc('After ' + t.by + ' · ' + t.desc) +
-          '</span></span><span class="pill-tag">' +
+          '</span></span><span class="tag' +
+          (t.on ? '' : ' gone') +
+          '">' +
           (t.on ? 'Remove' : 'Add') +
           '</span>'
       );
 
+      // changed in place, so the remote stays on the row it just pressed
       b.onclick = function () {
-        Ext.setTweak(t.id, !t.on);
-        UI.toast(t.name + (t.on ? ' removed' : ' added'));
-        UI.refresh();
+        var on = !Ext.tweakOn(t.id),
+          tag = b.querySelector('.tag');
+
+        Ext.setTweak(t.id, on);
+        b.classList.toggle('on', on);
+        tag.textContent = on ? 'Remove' : 'Add';
+        tag.classList.toggle('gone', !on);
+        UI.toast(t.name + (on ? ' added back' : ' removed'));
       };
 
       list.appendChild(b);

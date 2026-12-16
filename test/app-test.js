@@ -1083,6 +1083,106 @@ const FREE_PROFILE = {
     await ctx.close();
   });
 
+  await test('stop after this song pauses Spotify, and stays paused if it tries to carry on', async () => {
+    const seed = {
+      'g:profiles': [{ id: 'u1', name: 'Tester', color: '#1ed760', created: 1, spotify: true }],
+      'g:lastProfile': 'u1',
+      'p:u1:spotify': { refresh_token: 'RT', clientId: KEY, linkedAt: 1 }
+    };
+
+    // a player that ignores the first pause, the way spotify does mid-song-change
+    const fakeSdk = `(function () {
+      function Player(o) {
+        this.o = o;
+        this.on = {};
+        window.fake = this;
+        this.pauses = 0;
+        this.stubborn = true;
+      }
+
+      Player.prototype.addListener = function (name, fn) {
+        this.on[name] = fn;
+      };
+
+      Player.prototype.connect = function () {
+        var self = this;
+
+        setTimeout(function () {
+          self.on.ready({ device_id: 'dev1' });
+        }, 0);
+
+        return Promise.resolve(true);
+      };
+
+      Player.prototype.pause = function () {
+        this.pauses++;
+
+        if (this.stubborn) this.stubborn = false;
+        else this.say({ paused: true });
+
+        return Promise.resolve();
+      };
+
+      Player.prototype.say = function (o) {
+        var t = {
+          id: o.id || 'b',
+          uri: 'spotify:track:' + (o.id || 'b'),
+          name: o.name || 'Song B',
+          duration_ms: 90000,
+          artists: [{ name: 'A' }],
+          album: { name: 'Al', images: [] }
+        };
+
+        this.on.player_state_changed({
+          paused: !!o.paused,
+          position: o.position || 0,
+          duration: 90000,
+          shuffle: false,
+          repeat_mode: 0,
+          context: { uri: null },
+          track_window: { current_track: t, next_tracks: [], previous_tracks: [] }
+        });
+      };
+
+      Player.prototype.setVolume = function () {
+        return Promise.resolve();
+      };
+
+      Player.prototype.getVolume = function () {
+        return Promise.resolve(1);
+      };
+
+      window.Spotify = { Player: Player };
+      window.onSpotifyWebPlaybackSDKReady();
+    })();`;
+
+    const { ctx, page } = await newPage(browser, { seed });
+
+    await ctx.route('https://sdk.scdn.co/spotify-player.js', r =>
+      r.fulfill({ status: 200, contentType: 'text/javascript', body: fakeSdk })
+    );
+
+    await page.waitForFunction(() => window.Playback);
+    await page.evaluate(() => Playback.initSpotify());
+    await until(() => page.evaluate(() => !!window.fake && !!window.fake.on.player_state_changed), 'sdk ready');
+
+    // song A is playing, then the user asks to stop after it
+    await page.evaluate(() => {
+      window.fake.say({ id: 'a', name: 'Song A', paused: false });
+      Playback.sleep('track');
+    });
+
+    eq(await page.evaluate(() => Playback.sleepLeft()), 'track', 'armed');
+
+    // song B starts: that is the end of song A
+    await page.evaluate(() => window.fake.say({ id: 'b', name: 'Song B', paused: false }));
+
+    await until(() => page.evaluate(() => Playback.state.paused), 'playback stopped');
+    ok((await page.evaluate(() => window.fake.pauses)) >= 2, 'kept pausing until it stuck');
+    eq(await page.evaluate(() => Playback.sleepLeft()), 0, 'timer cleared');
+    await ctx.close();
+  });
+
   await test('the marketplace lists the three built-in extensions and can remove them', async () => {
     const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
 
@@ -1097,8 +1197,21 @@ const FREE_PROFILE = {
     eq(names.join(' | '), 'Sleep timer | Skip very short songs | Queue time left', 'the three');
     eq(await page.evaluate(() => Ext.tweakOn('sleep')), true, 'on to start with');
 
-    await page.evaluate(() => document.querySelectorAll('.set-row')[0].click());
-    eq(await page.evaluate(() => Ext.tweakOn('sleep')), false, 'removed');
+    const after = await page.evaluate(() => {
+      const row = document.querySelectorAll('.set-row')[0];
+
+      row.click();
+
+      return {
+        on: Ext.tweakOn('sleep'),
+        tag: row.querySelector('.tag').textContent,
+        stillThere: document.querySelectorAll('.set-row').length
+      };
+    });
+
+    eq(after.on, false, 'removed');
+    eq(after.tag, 'Add', 'the button says Add now');
+    eq(after.stillThere, 3, 'the page is not rebuilt under the remote');
 
     // the setting goes away with it
     const rows = await page.evaluate(() => {

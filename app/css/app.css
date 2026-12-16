@@ -2492,6 +2492,21 @@ h3 {
 .set-row .s {
   font-size: 18px;
 }
+.set-row .tag {
+  display: block;
+  flex: none;
+  margin-left: auto;
+  padding: 8px 22px;
+  border-radius: 999px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--spice-main);
+  background: var(--spice-button);
+}
+.set-row .tag.gone {
+  color: var(--spice-text);
+  background: rgba(var(--spice-rgb-text), 0.18);
+}
 .set-row.on .t:after {
   content: '';
   display: inline-block;
