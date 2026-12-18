@@ -1080,6 +1080,74 @@ const FREE_PROFILE = {
     await ctx.close();
   });
 
+  await test('the TV screensaver stays away while music plays, and comes back when paused', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await ctx.addInitScript(() => {
+      var Bridge = window.PalmServiceBridge;
+
+      window.saverReplies = [];
+
+      window.PalmServiceBridge = function () {
+        Bridge.call(this);
+      };
+
+      PalmServiceBridge.prototype = Object.create(Bridge.prototype);
+
+      PalmServiceBridge.prototype.call = function (uri, params) {
+        if (uri.indexOf('luna://com.webos.service.tvpower/') !== 0)
+          return Bridge.prototype.call.apply(this, arguments);
+
+        var self = this;
+        var method = uri.split('/').pop();
+
+        if (method === 'registerScreenSaverRequest') {
+          window.saverRequest = function (timestamp) {
+            self.onservicecallback(
+              JSON.stringify({ returnValue: true, subscribed: true, timestamp: timestamp })
+            );
+          };
+
+          return;
+        }
+
+        saverReplies.push(JSON.parse(params));
+
+        setTimeout(function () {
+          self.onservicecallback('{"returnValue":true}');
+        });
+      };
+    });
+
+    await page.reload();
+    await page.waitForFunction(() => window.saverRequest && UI.current() === 'home');
+
+    const last = () => page.evaluate(() => saverReplies[saverReplies.length - 1]);
+
+    await page.evaluate(() => saverRequest(1));
+    await until(async () => (await last()) && (await last()).timestamp === 1, 'answered when idle');
+    eq((await last()).ack, true, 'nothing playing: screensaver allowed');
+
+    await page.evaluate((list) => Playback.play(list, 0, { name: 'Album' }), [
+      audius('a1', 'One'),
+      audius('a2', 'Two')
+    ]);
+    await until(() => page.evaluate(() => !Playback.state.paused), 'music playing');
+
+    await page.evaluate(() => saverRequest(2));
+    await until(async () => (await last()).timestamp === 2, 'answered while playing');
+    eq((await last()).ack, false, 'playing: screensaver held off');
+    eq((await last()).clientName, 'com.ice.tunedeck', 'answers with its own name');
+
+    await page.evaluate(() => Playback.toggle());
+    await until(() => page.evaluate(() => Playback.state.paused), 'music paused');
+
+    await page.evaluate(() => saverRequest(3));
+    await until(async () => (await last()).timestamp === 3, 'answered when paused');
+    eq((await last()).ack, true, 'paused: screensaver allowed again');
+    await ctx.close();
+  });
+
   await test('explicit songs can be skipped, and the E tag hidden', async () => {
     const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
 
