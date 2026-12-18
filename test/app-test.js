@@ -1537,7 +1537,7 @@ const FREE_PROFILE = {
       () => document.querySelectorAll('.dialog-layer .notes li').length
     );
 
-    ok(lines > 1, 'it lists the changes, lines: ' + lines);
+    ok(lines >= 1, 'it lists the changes, lines: ' + lines);
     await page.evaluate(() => document.querySelector('.dialog-layer .dbtns .pill').click());
 
     const gone = await page.evaluate(() => !document.querySelector('.dialog-layer'));

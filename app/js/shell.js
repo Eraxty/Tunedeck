@@ -770,6 +770,9 @@ var UI = (function () {
   }
 
   var NOTES = {
+    '0.7.1': [
+      'The TV screensaver no longer starts while music is playing. It comes back as usual when you pause.'
+    ],
     '0.7.0': [
       'Extensions live in the Marketplace again, rebuilt to run on the TV: a sleep timer, skipping very short songs, and the time left in the queue. Add the ones you want, remove them whenever.',
       'Settings can leave explicit songs out of anything that plays, and hide the E tag.',
