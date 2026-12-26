@@ -1,6 +1,7 @@
 var Updates = (function () {
   var DAY = 24 * 3600 * 1000,
-    REMIND = 3 * DAY,
+    // under a day, so opening the app a bit earlier than yesterday still counts
+    REMIND = 18 * 3600 * 1000,
     waiting = 0;
 
   function parts(v) {

@@ -838,7 +838,7 @@ var UI = (function () {
       'Shuffle starts playlists and Liked Songs on a random song instead of always the first.',
       'A page that loads slowly no longer appears on top of the one you moved on to.',
       'Click a line in the lyrics to jump to that part of the song.',
-      'The update reminder comes back every 3 days until you update.',
+      'The update reminder comes back every day until you update.',
       'Missed this box? Settings has it under About.'
     ],
     '0.7.1': [

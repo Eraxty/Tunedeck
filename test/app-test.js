@@ -3067,8 +3067,8 @@ const FAKE_SDK = `(function () {
     await ctx.close();
   });
 
-  await test('the update reminder comes back every 3 days until you update', async () => {
-    const day = 24 * 3600 * 1000;
+  await test('the update reminder comes back every day until you update', async () => {
+    const hour = 3600 * 1000;
     const update = { version: '99.0.0', t: Date.now() };
 
     const open = async (told) => {
@@ -3089,8 +3089,8 @@ const FAKE_SDK = `(function () {
         return d ? d.textContent : '';
       });
 
-    // told two days ago, then the app stays open and comes back a day later
-    const { ctx, page } = await open({ version: '99.0.0', t: Date.now() - 2 * day });
+    // told this morning, then the app stays open and comes back the next evening
+    const { ctx, page } = await open({ version: '99.0.0', t: Date.now() - 10 * hour });
 
     await sleep(9000);
     eq(await title(page), '', 'not yet');
@@ -3100,7 +3100,7 @@ const FAKE_SDK = `(function () {
     await page.evaluate((t) => {
       Store.gset('updateTold', { version: '99.0.0', t });
       UI.dialog('Busy', '', [{ label: 'OK', back: true }]);
-    }, Date.now() - 3 * day);
+    }, Date.now() - 23 * hour);
 
     await back();
     await sleep(9000);
@@ -3121,7 +3121,7 @@ const FAKE_SDK = `(function () {
 
     const age = await page.evaluate(() => Date.now() - Store.gget('updateTold', null).t);
 
-    ok(age < 5000, 'the three days start over');
+    ok(age < 5000, 'the day starts over');
     await ctx.close();
   });
 
@@ -3145,7 +3145,7 @@ const FAKE_SDK = `(function () {
 
     const shown = await Promise.all([start('99.1.0', '99.0.0'), start('0.0.1', '0.0.0')]);
 
-    eq(shown[0], true, 'a newer one does not wait three days');
+    eq(shown[0], true, 'a newer one does not wait a day');
     eq(shown[1], false, 'nothing to say when up to date');
   });
 
