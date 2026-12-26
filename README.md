@@ -50,13 +50,17 @@ and I love OSS
 
 - Your TV will appear as TuneDeck TV in Spotify Connect, so you can control it even from your phone
 - Queue page where you can jump to any track
+- Add a song, or a whole playlist or album, to the queue or to one of your playlists
 - Shuffle and repeat as it works in Spotify
+- Autoplay: similar songs keep playing when the queue runs out. You can turn it off in Settings
 - Turn off the TV and come back later, your last song is still there paused at the same spot, just press play
 - Like songs and add them to your playlist from the player
 - Sleep timer: stop the music after 15, 30, 45 or 60 minutes, or at the end of the song you are on
 - Skip very short songs, so skits and interludes do not interrupt an album
 - Leave out songs marked explicit, and show or hide the little E next to the title
 - Queue page shows how much time is left in the queue
+- Party queue: friends scan a code on the TV and add songs from their phones, no app or Spotify account
+  needed. The song with the most votes plays next
 
 ### Designed for the remote
 
@@ -74,9 +78,9 @@ and I love OSS
 ## Installation
 
 Any LG TV that can install apps through the [Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel)
-or Developer Mode works, root is not needed. Spotify sign-in and the phone imports use a small service that comes
-inside the app package. It only runs while the sign-in screen or the import card is open on the TV and it stops
-once you close them, so nothing is left running in the background.
+or Developer Mode works, root is not needed. Spotify sign-in, the phone imports and the party queue use a small service
+that comes inside the app package. It only runs while the sign-in screen or the import card is open or a party is on,
+and it stops after that, so nothing is left running in the background.
 
 ### From the Homebrew Channel
 
@@ -177,7 +181,7 @@ the app using your lg remote just like you do with other apps on the TV.
 - **“Not found. Scan the code on the TV again.”**: the address on your phone is from an older session. You get
   a new address every time the sign-in screen or import card opens, so scan the code that the TV shows now.
 
-- **Logs**: they go to the console (`ares-inspect com.ice.tunedeck`). When a sign-in or import screen is open
+- **Logs**: `ares-inspect com.ice.tunedeck` shows them. With a sign-in or import screen open
   they are also written into `/tmp/tunedeck-app.log` on the TV.
 
 ## Restrictions by Spotify (developer apps, 2026)

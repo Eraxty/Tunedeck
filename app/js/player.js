@@ -32,10 +32,27 @@ var Playback = (function () {
     state.track = t;
 
     if (changed) {
+      if (t && isSp()) forget(t.uri);
       emit('track', t);
       if (t) emit('played', { track: t, context: context });
       if (isSp()) rememberSp();
     }
+  }
+
+  // songs we put in spotify's own queue, they only leave it by being played
+  function added(list) {
+    if (list) Store.set('spAdded', list.slice(-50));
+    return Store.get('spAdded', []) || [];
+  }
+
+  function forget(uri) {
+    var list = added(),
+      at = list.indexOf(uri);
+
+    if (at < 0) return;
+
+    list.splice(at, 1);
+    added(list);
   }
 
   function rememberSp() {
@@ -387,7 +404,53 @@ var Playback = (function () {
     return sp.ready;
   }
 
+  // spotify only says it stopped, so work out whether that was the end of the last song
+  var endsAt = 0,
+    nextAt = 0,
+    endTimer = 0;
+
+  function spEnded(s) {
+    var now = Date.now(),
+      left = s.duration - s.position,
+      last = isLast();
+
+    if (!s.paused) {
+      endsAt = now + left;
+      return false;
+    }
+
+    var skipped = now - nextAt < 5000,
+      ranOut = endsAt && now > endsAt - 2500 && now < endsAt + 15000;
+
+    if (!skipped && !ranOut) {
+      endsAt = 0;
+      return false;
+    }
+
+    return last && (s.position < 500 || left < 500);
+  }
+
+  // it can look stopped for a moment between songs, and it goes back to the
+  // first song after a playlist, so hold on to the last one until we are sure
+  function spStopped(s) {
+    clearTimeout(endTimer);
+    sp.pos = 0;
+    sp.at = Date.now();
+    state.paused = true;
+    emit('state', state);
+
+    endTimer = setTimeout(function () {
+      endTimer = 0;
+      endsAt = 0;
+      nextAt = 0;
+      added([]);
+      if (!done()) spApply(s);
+    }, 1000);
+  }
+
   function spState(s) {
+    if (s && hop && !hopped(s)) return;
+
     if (!s) {
       Log.add('state null (playback moved to another device)');
       state.paused = true;
@@ -395,6 +458,14 @@ var Playback = (function () {
       return;
     }
 
+    if (spEnded(s)) return spStopped(s);
+
+    clearTimeout(endTimer);
+    endTimer = 0;
+    spApply(s);
+  }
+
+  function spApply(s) {
     pending = null;
     state.engine = 'spotify';
     sp.pos = s.position;
@@ -417,6 +488,11 @@ var Playback = (function () {
   }
 
   function spPlay(body, quiet, retried) {
+    endHop();
+    clearTimeout(endTimer);
+    endsAt = 0;
+    nextAt = 0;
+
     if (body.uris) lastUris = body.uris;
     else if (body.context_uri) lastUris = null;
 
@@ -456,17 +532,87 @@ var Playback = (function () {
     return !!body.context_uri && sp.ctx === body.context_uri;
   }
 
-  function spJump(i, list) {
+  // a song we added has to be reached by skipping, started any other way it plays again later
+  var hop = null,
+    MOST_HOPS = 50;
+
+  function endHop() {
+    if (hop) clearTimeout(hop.timer);
+    hop = null;
+  }
+
+  function step() {
+    clearTimeout(hop.timer);
+    if (hop.left-- <= 0) return hop.giveUp();
+
+    hop.timer = setTimeout(hop.giveUp, 4000);
+    sp.player.nextTrack();
+  }
+
+  function hopTo(i, list) {
+    endHop();
+
+    hop = {
+      to: list[i],
+      at: state.track.uri,
+      left: i,
+      timer: 0,
+      giveUp: function () {
+        Log.add('queue skip', 'never reached the song');
+        spPlay(urisFrom(i, list));
+      }
+    };
+
+    step();
+  }
+
+  // true once the picked song is on
+  function hopped(s) {
+    var t = s.track_window.current_track;
+
+    if (!t || t.uri === hop.at) return false;
+
+    if (t.uri === hop.to.uri || t.name === hop.to.name) {
+      forget(hop.to.uri);
+      endHop();
+      if (s.paused) sp.player.resume();
+      return true;
+    }
+
+    hop.at = t.uri;
+    forget(t.uri);
+    step();
+    return false;
+  }
+
+  function weAdded(i, list) {
+    var uri = list[i].uri;
+
+    if (i > MOST_HOPS || added().indexOf(uri) < 0) return false;
+
+    for (var k = 1; k < i; k++) {
+      if (list[k].uri === uri) return false;
+    }
+
+    return true;
+  }
+
+  function urisFrom(i, list) {
+    return {
+      uris: list.slice(i, i + 100).map(function (x) {
+        return x.uri;
+      })
+    };
+  }
+
+  function spJump(i, list, cold) {
     var t = list[i];
 
     if (!t) return;
+    if (!cold && i > 0 && sp.player && state.track && weAdded(i, list)) return hopTo(i, list);
 
     var uri = sp.ctx || (context && context.uri),
-      rest = {
-        uris: list.slice(i, i + 100).map(function (x) {
-          return x.uri;
-        })
-      };
+      rest = urisFrom(i, list);
 
     if (uri && /^spotify:(album|playlist):|:collection$/.test(uri))
       return spPlay({ context_uri: uri, offset: { uri: t.uri } }, true).catch(function () {
@@ -487,6 +633,16 @@ var Playback = (function () {
 
   function au() {
     return els[ai];
+  }
+
+  // free songs added by hand, so the next one lands behind them and not in front
+  var lined = [];
+
+  function lineUp(list, t) {
+    var at = list.indexOf(queue[idx]) + 1;
+
+    while (at < list.length && lined.indexOf(list[at]) >= 0) at++;
+    list.splice(at, 0, t);
   }
 
   els.forEach(function (a, n) {
@@ -518,7 +674,8 @@ var Playback = (function () {
     });
 
     a.addEventListener('ended', function () {
-      if (mine()) auStep(1, true);
+      // something else may have been started as this one stopped
+      if (mine() && a.ended) auStep(1, true);
     });
 
     a.addEventListener('error', function () {
@@ -644,6 +801,7 @@ var Playback = (function () {
 
     if (i < 0) {
       au().pause();
+      done();
       return;
     }
 
@@ -980,11 +1138,27 @@ var Playback = (function () {
     }
   }
 
+  var more = null,
+    sleptAt = 0;
+
+  function isLast() {
+    if (pending || !state.track || state.repeat !== 'off') return false;
+    return isSp() ? !sp.next.length : idx >= queue.length - 1;
+  }
+
+  // the queue ran out, let autoplay have it unless the sleep timer just stopped the music
+  function done() {
+    return !!more && Date.now() - sleptAt > 5000 && more(false);
+  }
+
   function doNext() {
     if (pending) return startPending(1);
+    if (more && isLast() && more(true)) return;
 
-    if (isSp()) sp.player && sp.player.nextTrack();
-    else auStep(1, false);
+    if (isSp()) {
+      nextAt = isLast() ? Date.now() : 0;
+      if (sp.player) sp.player.nextTrack();
+    } else auStep(1, false);
   }
 
   // sleep timer and skipping skits, rebuilt from the spicetify extensions in THIRD_PARTY_NOTICES.md
@@ -1007,6 +1181,7 @@ var Playback = (function () {
 
   function fallAsleep() {
     clearSleep();
+    sleptAt = Date.now();
     Log.add('sleep timer stopped the music');
     doPause();
     emit('sleep');
@@ -1353,6 +1528,7 @@ var Playback = (function () {
 
     if (state.engine === 'spotify' && sp.player) sp.player.pause();
     endCrossfade();
+    lined = [];
     queue = shuf ? shuffled(list, first) : list;
     orig = shuf ? list : null;
     idx = Math.max(0, queue.indexOf(first));
@@ -1410,9 +1586,84 @@ var Playback = (function () {
     emit('seek', ms);
   }
 
+  // spotify's own context wins when it names one, since a phone can change it under us
+  function sameContext(ctx, playing, ours) {
+    if (playing && /^spotify:(album|playlist|artist|show):|:collection$/.test(playing))
+      return ctx.uri ? playing === ctx.uri : ctx.id === 'liked' && /:collection$/.test(playing);
+
+    return !!(ours && ctx.id && ours.id === ctx.id && ours.kind === ctx.kind);
+  }
+
+  function isContext(ctx) {
+    return !!state.track && sameContext(ctx, isSp() ? sp.ctx : null, context);
+  }
+
+  function enqueue(t) {
+    if (!t || !t.src) return Promise.resolve(false);
+
+    if (t.src.source === 'spotify') {
+      return spInit()
+        .then(function () {
+          return SpotifyApi.call(
+            'POST',
+            spDev('/me/player/queue?uri=' + encodeURIComponent(t.uri))
+          );
+        })
+        .then(
+          function () {
+            added(added().concat(t.uri));
+            emit('queue');
+            return true;
+          },
+          function (e) {
+            emit('error', { message: e.message });
+            return false;
+          }
+        );
+    }
+
+    if (orig) lineUp(orig, t);
+    lineUp(queue, t);
+    lined.push(t);
+    emit('queue');
+
+    if (idx < 0) {
+      idx = 0;
+      auLoad();
+    }
+
+    return Promise.resolve(true);
+  }
+
+  // spotify takes them one at a time, so stop at the first it refuses
+  function enqueueAll(tracks) {
+    var list = tracks.slice(0, 50),
+      count = 0;
+
+    function next() {
+      if (count >= list.length) return count;
+
+      return enqueue(list[count]).then(function (ok) {
+        if (!ok) return count;
+
+        count++;
+        return next();
+      });
+    }
+
+    if (!state.track && list.length) {
+      play(list, 0, { name: 'Queue' });
+      return Promise.resolve(list.length);
+    }
+
+    return Promise.resolve(next());
+  }
+
   return {
     on: on,
     play: play,
+    sameContext: sameContext,
+    isContext: isContext,
     playContext: playContext,
     state: state,
     seek: seek,
@@ -1450,6 +1701,10 @@ var Playback = (function () {
     },
     pause: doPause,
     next: doNext,
+    isLast: isLast,
+    onEnd: function (fn) {
+      more = fn;
+    },
     prev: function () {
       if (pending) {
         if (pending.pos > 4000) return seek(0);
@@ -1536,41 +1791,18 @@ var Playback = (function () {
           Log.add('repeat', e.message);
         });
     },
-    enqueue: function (t) {
-      if (!t || !t.src) return;
-
-      if (t.src.source === 'spotify') {
-        spInit()
-          .then(function () {
-            return SpotifyApi.call(
-              'POST',
-              spDev('/me/player/queue?uri=' + encodeURIComponent(t.uri))
-            );
-          })
-          .then(
-            function () {
-              emit('queue');
-            },
-            function (e) {
-              emit('error', { message: e.message });
-            }
-          );
-
-        return;
-      }
-
-      if (orig) orig.splice(orig.indexOf(queue[idx]) + 1, 0, t);
-      queue.splice(idx + 1, 0, t);
-      emit('queue');
-
-      if (idx < 0) {
-        idx = 0;
-        auLoad();
-      }
+    allows: function (t) {
+      return allowed(t, filters());
     },
+    // resolves to whether the song made it into the queue
+    enqueue: enqueue,
+    // resolves to how many did
+    enqueueAll: enqueueAll,
     jump: function (i, list) {
+      var cold = !!pending;
+
       pending = null;
-      if (isSp()) return spJump(i, list || []);
+      if (isSp()) return spJump(i, list || [], cold);
 
       if (queue[i]) {
         endCrossfade();

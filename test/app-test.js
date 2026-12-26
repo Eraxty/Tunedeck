@@ -71,9 +71,22 @@ const CHROMIUM53_IO = `
   })();`;
 
 let failed = 0,
-  count = 0;
+  count = 0,
+  seen = 0;
+
+// PART=2/3 runs one third of the tests, ONLY=queue runs the ones with that in the name
+const [part, parts] = (process.env.PART || '1/1').split('/').map(Number);
+const only = new RegExp(process.env.ONLY || '');
+
+// these share one phone session, so they stay together
+const SESSION_TESTS = 8;
 
 async function test(name, fn) {
+  const n = seen++;
+  const mine = n < SESSION_TESTS ? part === 1 : n % parts === part - 1;
+
+  if (!mine || !only.test(name)) return;
+
   count++;
 
   try {
@@ -275,6 +288,78 @@ const FREE_PROFILE = {
   'g:profiles': [{ id: 'u1', name: 'Tester', color: '#1ed760', created: 1 }],
   'g:lastProfile': 'u1'
 };
+
+// a player that ignores the first pause, the way spotify does mid-song-change
+const FAKE_SDK = `(function () {
+  function Player(o) {
+    this.o = o;
+    this.on = {};
+    window.fake = this;
+    this.pauses = 0;
+    this.stubborn = true;
+    this.skips = 0;
+  }
+
+  Player.prototype.addListener = function (name, fn) {
+    this.on[name] = fn;
+  };
+
+  Player.prototype.connect = function () {
+    var self = this;
+
+    setTimeout(function () {
+      self.on.ready({ device_id: 'dev1' });
+    }, 0);
+
+    return Promise.resolve(true);
+  };
+
+  Player.prototype.pause = function () {
+    this.pauses++;
+
+    if (this.stubborn) this.stubborn = false;
+    else this.say({ paused: true });
+
+    return Promise.resolve();
+  };
+
+  Player.prototype.nextTrack = function () {
+    this.skips++;
+    return Promise.resolve();
+  };
+
+  Player.prototype.say = function (o) {
+    var t = {
+      id: o.id || 'b',
+      uri: 'spotify:track:' + (o.id || 'b'),
+      name: o.name || 'Song B',
+      duration_ms: 90000,
+      artists: [{ name: 'A' }],
+      album: { name: 'Al', images: [] }
+    };
+
+    this.on.player_state_changed({
+      paused: !!o.paused,
+      position: o.position || 0,
+      duration: 90000,
+      shuffle: false,
+      repeat_mode: 0,
+      context: { uri: null },
+      track_window: { current_track: t, next_tracks: [], previous_tracks: [] }
+    });
+  };
+
+  Player.prototype.setVolume = function () {
+    return Promise.resolve();
+  };
+
+  Player.prototype.getVolume = function () {
+    return Promise.resolve(1);
+  };
+
+  window.Spotify = { Player: Player };
+  window.onSpotifyWebPlaybackSDKReady();
+})();`;
 
 (async () => {
   const bridge = spawn(process.execPath, [path.join(__dirname, 'bridge.js')], {
@@ -1219,76 +1304,11 @@ const FREE_PROFILE = {
       'p:u1:spotify': { refresh_token: 'RT', clientId: KEY, linkedAt: 1 }
     };
 
-    // a player that ignores the first pause, the way spotify does mid-song-change
-    const fakeSdk = `(function () {
-      function Player(o) {
-        this.o = o;
-        this.on = {};
-        window.fake = this;
-        this.pauses = 0;
-        this.stubborn = true;
-      }
-
-      Player.prototype.addListener = function (name, fn) {
-        this.on[name] = fn;
-      };
-
-      Player.prototype.connect = function () {
-        var self = this;
-
-        setTimeout(function () {
-          self.on.ready({ device_id: 'dev1' });
-        }, 0);
-
-        return Promise.resolve(true);
-      };
-
-      Player.prototype.pause = function () {
-        this.pauses++;
-
-        if (this.stubborn) this.stubborn = false;
-        else this.say({ paused: true });
-
-        return Promise.resolve();
-      };
-
-      Player.prototype.say = function (o) {
-        var t = {
-          id: o.id || 'b',
-          uri: 'spotify:track:' + (o.id || 'b'),
-          name: o.name || 'Song B',
-          duration_ms: 90000,
-          artists: [{ name: 'A' }],
-          album: { name: 'Al', images: [] }
-        };
-
-        this.on.player_state_changed({
-          paused: !!o.paused,
-          position: o.position || 0,
-          duration: 90000,
-          shuffle: false,
-          repeat_mode: 0,
-          context: { uri: null },
-          track_window: { current_track: t, next_tracks: [], previous_tracks: [] }
-        });
-      };
-
-      Player.prototype.setVolume = function () {
-        return Promise.resolve();
-      };
-
-      Player.prototype.getVolume = function () {
-        return Promise.resolve(1);
-      };
-
-      window.Spotify = { Player: Player };
-      window.onSpotifyWebPlaybackSDKReady();
-    })();`;
 
     const { ctx, page } = await newPage(browser, { seed });
 
     await ctx.route('https://sdk.scdn.co/spotify-player.js', r =>
-      r.fulfill({ status: 200, contentType: 'text/javascript', body: fakeSdk })
+      r.fulfill({ status: 200, contentType: 'text/javascript', body: FAKE_SDK })
     );
 
     await page.waitForFunction(() => window.Playback);
@@ -1538,6 +1558,9 @@ const FREE_PROFILE = {
     );
 
     ok(lines >= 1, 'it lists the changes, lines: ' + lines);
+
+    // presses in the first moment are ignored
+    await sleep(900);
     await page.evaluate(() => document.querySelector('.dialog-layer .dbtns .pill').click());
 
     const gone = await page.evaluate(() => !document.querySelector('.dialog-layer'));
@@ -1577,6 +1600,281 @@ const FREE_PROFILE = {
     await fresh.ctx.close();
   });
 
+  await test('the queue button closes the queue again and goes back to where you were', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+    const current = () => page.evaluate(() => UI.current());
+    const press = () => page.evaluate(() => document.querySelector('.c-queue').click());
+
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+
+    await press();
+    eq(await current(), 'queue', 'first press opens it');
+    await sleep(200);
+
+    ok(
+      await page.evaluate(() => /Find something/.test(Focus.current.textContent)),
+      'the remote is on the page, not on the party button'
+    );
+
+    ok(
+      await page.evaluate(() => document.querySelector('.c-queue').classList.contains('on')),
+      'the button is lit while it is open'
+    );
+
+    await press();
+    eq(await current(), 'home', 'second press closes it');
+
+    ok(
+      await page.evaluate(() => !document.querySelector('.c-queue').classList.contains('on')),
+      'the button is not lit any more'
+    );
+
+    await page.evaluate(() => {
+      const p = Library.createPlaylist('Mix');
+
+      UI.go('playlist', p.id);
+    });
+
+    await press();
+    await press();
+    eq(await current(), 'playlist', 'it goes back to the playlist it was opened from');
+
+    await page.evaluate(() => UI.back());
+    eq(await current(), 'home', 'and back still goes home from there');
+
+    // the button in the full player opens the queue, it never closes it
+    await press();
+
+    await page.evaluate((list) => {
+      Playback.play(list, 0, { name: 'Album' });
+      UI.openPlayer();
+      document.querySelector('.pl-extra .c-openq').click();
+    }, [audius('a1', 'One')]);
+
+    eq(await current(), 'queue', 'the player button leaves the queue open');
+    await ctx.close();
+  });
+
+  await test('the play button on a playlist turns into pause while it plays', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+
+    const ids = await page.evaluate(
+      async (songs) => {
+        const make = async (name) => {
+          const p = Library.createPlaylist(name);
+
+          songs.forEach((t) => Library.addToPlaylist(p.id, t));
+
+          // ids come from the clock
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          return p.id;
+        };
+
+        return [await make('Mix'), await make('Other')];
+      },
+      [audius('a1', 'One'), audius('a2', 'Two')]
+    );
+
+    const showing = () =>
+      page.evaluate(() => {
+        const b = document.querySelector('#view .abtn.primary');
+
+        return /M7 4h3\.5v16/.test(b.innerHTML) ? 'pause' : 'play';
+      });
+
+    const press = () => page.evaluate(() => document.querySelector('#view .abtn.primary').click());
+    const shows = (what, why) => until(async () => (await showing()) === what, why);
+
+    await page.evaluate((id) => UI.go('playlist', id), ids[0]);
+    eq(await showing(), 'play', 'before playing');
+
+    await press();
+    await shows('pause', 'pause while it plays');
+
+    await page.evaluate(() => Playback.seek(20000));
+    await press();
+    await until(() => page.evaluate(() => Playback.state.paused), 'pressing it pauses');
+    await shows('play', 'play again once paused');
+
+    await press();
+    await shows('pause', 'pause after carrying on');
+
+    ok(
+      (await page.evaluate(() => Playback.position())) >= 19000,
+      'it carries on from the same spot'
+    );
+
+    await page.evaluate((id) => UI.go('playlist', id), ids[1]);
+    eq(await showing(), 'play', 'another playlist with the same songs still says play');
+
+    await page.evaluate((id) => UI.go('playlist', id), ids[0]);
+    eq(await showing(), 'pause', 'coming back to the one playing says pause');
+
+    await page.evaluate(() => Playback.pause());
+    await shows('play', 'pausing from the bar changes it too');
+    await ctx.close();
+  });
+
+  await test('the play button follows what Spotify says is playing', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+
+    const got = await page.evaluate(() => {
+      const album = { kind: 'album', id: 'x', uri: 'spotify:album:x' };
+      const list = { kind: 'playlist', id: 'p', uri: 'spotify:playlist:p' };
+      const liked = { kind: 'mine', id: 'liked' };
+      const same = Playback.sameContext;
+
+      return {
+        album: same(album, 'spotify:album:x', list),
+        moved: same(list, 'spotify:album:x', list),
+        noUri: same(list, null, list),
+        liked: same(liked, null, liked),
+        likedFromPhone: same(liked, 'spotify:user:me:collection', null),
+        likedLeft: same(liked, 'spotify:album:x', liked),
+        nothing: same(album, null, null)
+      };
+    });
+
+    eq(
+      JSON.stringify(got),
+      JSON.stringify({
+        album: true,
+        moved: false,
+        noUri: true,
+        liked: true,
+        likedFromPhone: true,
+        likedLeft: false,
+        nothing: false
+      }),
+      'matches'
+    );
+
+    await ctx.close();
+  });
+
+  await test('a page that loads late never draws over the one you moved on to', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+
+    await page.evaluate(() => {
+      Cat.artist = () => new Promise((resolve) => (window.finish = resolve));
+      UI.go('artist', 'x');
+      UI.go('settings');
+    });
+
+    await sleep(200);
+
+    const after = await page.evaluate(async () => {
+      const was = Focus.current;
+
+      window.finish({
+        artist: { id: 'x', name: 'Late Artist' },
+        top: [],
+        albums: [],
+        singles: [],
+        playlists: []
+      });
+
+      await new Promise((r) => setTimeout(r, 200));
+
+      return {
+        text: document.querySelector('#view').textContent,
+        sameFocus: Focus.current === was
+      };
+    });
+
+    ok(!/Late Artist/.test(after.text), 'the artist stayed away');
+    ok(/About/.test(after.text), 'settings are still there');
+    ok(after.sameFocus, 'the remote is where it was');
+    await ctx.close();
+  });
+
+  await test('a page that loads behind a box leaves the remote in the box', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+
+    const got = await page.evaluate(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+      Cat.liked = () => new Promise((resolve) => (window.finish = resolve));
+      UI.go('liked');
+
+      const d = UI.dialog('Hello', '', [{ label: 'OK', back: true }]);
+
+      await wait(100);
+      window.finish([{ name: 'S', artist_names: ['A'], duration: 1000, src: {} }]);
+      await wait(100);
+
+      const inside = d.el.contains(Focus.current);
+
+      d.close();
+      return { inside: inside, after: Focus.current.className };
+    });
+
+    ok(got.inside, 'still on OK');
+    ok(/primary/.test(got.after), 'then on the play button: ' + got.after);
+    await ctx.close();
+  });
+
+  await test('the new version box survives a stray press, and Settings can open it again', async () => {
+    const seed = Object.assign({}, FREE_PROFILE, {
+      'p:u1:nav': [['home']],
+      'g:seenNotes': '0.7.0'
+    });
+
+    const { ctx, page } = await newPage(browser, { seed });
+    const seen = () => page.evaluate(() => Store.gget('seenNotes', null));
+
+    // check and press in one go, so the press lands right as the box opens
+    await page.waitForFunction(() => {
+      if (!document.querySelector('.dialog-layer .notes')) return false;
+
+      document.querySelector('.dialog-layer .dbtns .pill').click();
+      return true;
+    });
+
+    ok(
+      await page.evaluate(() => !!document.querySelector('.dialog-layer .notes')),
+      'a press as it opens does not close it'
+    );
+
+    eq(await seen(), '0.7.0', 'not counted as seen yet');
+
+    ok(
+      await page.evaluate(() =>
+        /screensaver/.test(document.querySelector('.dialog-layer .notes').textContent)
+      ),
+      'it includes the version that was skipped'
+    );
+
+    await sleep(1000);
+    await page.evaluate(() => document.querySelector('.dialog-layer .dbtns .pill').click());
+    ok(await page.evaluate(() => !document.querySelector('.dialog-layer')), 'OK closes it');
+    eq(await seen(), await page.evaluate(() => CFG.version), 'now it is seen');
+
+    await page.evaluate(() => {
+      UI.go('settings');
+
+      [].slice
+        .call(document.querySelectorAll('.set-row'))
+        .filter((r) => /What’s new/.test(r.textContent))[0]
+        .click();
+    });
+
+    ok(
+      await page.evaluate(() => !!document.querySelector('.dialog-layer .notes li')),
+      'Settings opens it again'
+    );
+
+    await ctx.close();
+  });
+
   await test('lyrics with word timings show as plain lines, without <mm:ss> tags', async () => {
     const seed = Object.assign({}, FREE_PROFILE, {
       'p:u1:resume': {
@@ -1613,6 +1911,57 @@ const FREE_PROFILE = {
         ),
       'word-timed line on'
     );
+
+    await ctx.close();
+  });
+
+  await test('clicking a lyric line jumps to that part of the song', async () => {
+    const seed = Object.assign({}, FREE_PROFILE, {
+      'p:u1:resume': {
+        engine: 'audius',
+        track: audius('a9', 'Lyric Song'),
+        pos: 0,
+        at: Date.now(),
+        list: [audius('a9', 'Lyric Song')],
+        idx: 0
+      }
+    });
+
+    const { ctx, page } = await newPage(browser, { seed });
+
+    const position = () => page.evaluate(() => Math.round(Playback.position()));
+    const lit = () =>
+      page.evaluate(() => (document.querySelector('.pl-lines .ln.on') || {}).textContent);
+
+    await until(() => page.evaluate(() => !!Playback.state.track), 'restored');
+    await page.evaluate(() => UI.openPlayer('lyrics'));
+
+    await until(
+      () => page.evaluate(() => document.querySelectorAll('.pl-lines .ln:not(.sk)').length === 4),
+      'lyrics lines'
+    );
+
+    await page.click('.pl-lines .ln:nth-child(3)');
+    eq(await position(), 20000, 'before pressing play');
+    eq(await lit(), 'Second line here', 'clicked line is on');
+
+    await page.evaluate(() => Playback.toggle());
+    await until(() => page.evaluate(() => !Playback.state.paused), 'playing');
+    await page.click('.pl-lines .ln:nth-child(1)');
+
+    const back = await position();
+
+    eq(back >= 10000 && back < 12000, true, 'back to the first line, at ' + back);
+    eq(await lit(), 'Hello there my friend', 'first line is on');
+
+    await page.evaluate(() => {
+      Playback.toggle();
+      Lyrics.setOffset(Playback.state.track.uri, 2000);
+    });
+
+    await page.click('.pl-lines .ln:nth-child(4)');
+    eq(await position(), 28000, 'follows the timing set for this song');
+    eq(await lit(), 'Word by word', 'last line is on');
 
     await ctx.close();
   });
@@ -2021,6 +2370,700 @@ const FREE_PROFILE = {
       'switched off: TuneDeck volume follows'
     );
 
+    await ctx.close();
+  });
+
+  // each address counts as another guest
+  const guest = (from, base, kind, body) =>
+    new Promise((resolve, reject) => {
+      const u = new URL(base);
+
+      const r = http.request(
+        {
+          host: '127.0.0.1',
+          port: u.port,
+          path: u.pathname + 'api/' + kind,
+          method: body ? 'POST' : 'GET',
+          agent: false,
+          localAddress: from
+        },
+        (res) => {
+          let text = '';
+
+          res.on('data', (d) => (text += d));
+          res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(text) }));
+        }
+      );
+
+      r.on('error', reject);
+      if (body) r.write(JSON.stringify(body));
+      r.end();
+    });
+
+  const partyPage = async (songs) => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+
+    await page.evaluate((list) => {
+      Cat.search = (q) =>
+        Promise.resolve({
+          tracks: list.filter((t) => t.name.toLowerCase().indexOf(q.toLowerCase()) >= 0)
+        });
+
+      document.querySelector('.c-queue').click();
+    }, songs);
+
+    await page.evaluate(() => document.querySelector('.queue-head .abtn').click());
+
+    await page.evaluate(() =>
+      [].slice
+        .call(document.querySelectorAll('#view .set-row'))
+        .filter((r) => /Start the party/.test(r.textContent))[0]
+        .click()
+    );
+
+    await until(() => page.evaluate(() => Party.active()), 'party on');
+    return { ctx, page, url: await page.evaluate(() => Party.url()) };
+  };
+
+  const songs = [
+    audius('s1', 'Song One'),
+    audius('s2', 'Song Two'),
+    audius('s3', 'Song Three'),
+    audius('s4', 'Song Four'),
+    audius('s5', 'Song Five')
+  ];
+
+  await test('party queue: a phone finds a song, adds it, and it plays on the TV', async () => {
+    const { ctx, page, url } = await partyPage(songs);
+
+    ok(
+      await page.evaluate(() => !!document.querySelector('#view .qr svg')),
+      'the TV shows the code'
+    );
+
+    const phone = await browser.newPage({ viewport: { width: 390, height: 800 } });
+
+    phone.on('pageerror', (e) => console.log('     phone error:', e.message));
+    await phone.goto(url.replace(/\/\/[\d.]+:/, '//127.0.0.1:'));
+    await phone.fill('#who', '<b>Sam</b>');
+    await phone.fill('#q', 'song');
+    await phone.waitForSelector('#results .song');
+    eq(await phone.locator('#results .song').count(), 5, 'results');
+    await phone.locator('#results button').first().click();
+
+    await until(
+      () => page.evaluate(() => (Playback.state.track || {}).name === 'Song One'),
+      'nothing was on, so it starts'
+    );
+
+    await phone.waitForSelector('#now .song');
+    ok(/Song One/.test(await phone.textContent('#now')), 'the phone says it is playing');
+    eq(await page.evaluate(() => Party.pickedBy(Playback.state.track)), '<b>Sam</b>', 'who');
+
+    await page.evaluate(() => UI.openPlayer());
+
+    ok(
+      /^Added by <b>Sam<\/b>$/.test(
+        await page.evaluate(() => document.querySelector('.pl-from').textContent)
+      ),
+      'the player shows the name as plain text'
+    );
+
+    await phone.close();
+    await ctx.close();
+  });
+
+  await test('party queue: votes decide the order, with a limit per person', async () => {
+    const { ctx, page, url } = await partyPage(songs);
+    const sam = '127.0.0.1',
+      ana = '127.0.0.2',
+      joe = '127.0.0.3';
+
+    const add = async (from, name, n) => {
+      await guest(from, url, 'search', { q: 'song', name });
+      return guest(from, url, 'add', { uri: 'audius:s' + n, name });
+    };
+
+    const order = () => page.evaluate(() => Party.songs().map((i) => i.track.name.slice(5)).join());
+
+    await add(sam, 'Sam', 1);
+    await until(() => page.evaluate(() => !Playback.state.paused), 'first one plays');
+
+    await add(sam, 'Sam', 2);
+    await add(sam, 'Sam', 3);
+    await add(ana, 'Ana', 4);
+    eq(await order(), 'Two,Three,Four', 'in the order they came');
+
+    ok(
+      await page.evaluate(() => Playback.queue().map((t) => t.name).join() === 'Song One,Song Two'),
+      'the player only has the next one'
+    );
+
+    await guest(joe, url, 'vote', { uri: 'audius:s4', name: 'Joe' });
+    eq(await order(), 'Two,Four,Three', 'the most voted one moves up, the next one stays');
+
+    await add(sam, 'Sam', 5);
+
+    const over = await guest(sam, url, 'add', { uri: 'audius:s1', name: 'Sam' });
+
+    eq(over.status, 409, 'no more than three waiting, or one that is on');
+
+    const stolen = await guest(joe, url, 'remove', { uri: 'audius:s3' });
+
+    eq(stolen.status, 404, 'nobody removes someone else’s song');
+
+    await page.evaluate(() => Playback.next());
+
+    await until(
+      () => page.evaluate(() => Playback.state.track.name === 'Song Two'),
+      'Two plays next'
+    );
+
+    await until(async () => (await order()) === 'Four,Three,Five', 'the rest move up');
+
+    // taking back the one already handed over
+    await page.evaluate(() => Party.remove(Party.songs()[0]));
+    eq(await order(), 'Three,Five', 'gone from the list');
+    await page.evaluate(() => Playback.next());
+
+    await until(
+      () => page.evaluate(() => Playback.state.track.name === 'Song Three'),
+      'Four was skipped'
+    );
+
+    await page.evaluate(() => Party.stop());
+
+    const gone = await until(
+      () =>
+        guest(sam, url, 'state').then(
+          (r) => r.status === 410,
+          () => true
+        ),
+      'the code stops working'
+    );
+
+    ok(gone, 'closed');
+    await ctx.close();
+  });
+
+  await test('party queue: with Spotify only one song is handed over, and a removed one is skipped', async () => {
+    const sp = (id, name) => ({
+      uri: 'spotify:track:' + id,
+      id,
+      name,
+      artist_names: ['A'],
+      cover_small: '',
+      duration: 90000,
+      src: { source: 'spotify' }
+    });
+
+    const { ctx, page } = await newPage(browser, {
+      seed: {
+        'g:profiles': [{ id: 'u1', name: 'Tester', color: '#1ed760', created: 1, spotify: true }],
+        'g:lastProfile': 'u1',
+        'p:u1:spotify': { refresh_token: 'RT', clientId: KEY, linkedAt: 1 }
+      }
+    });
+
+    const queued = [];
+
+    await ctx.route('https://sdk.scdn.co/spotify-player.js', (r) =>
+      r.fulfill({ status: 200, contentType: 'text/javascript', body: FAKE_SDK })
+    );
+
+    await ctx.route('https://api.spotify.com/v1/me/player/queue?uri=**', (r) => {
+      queued.push(new URL(r.request().url()).searchParams.get('uri').slice(14));
+      return r.fulfill({ status: 204, body: '' });
+    });
+
+    await page.waitForFunction(() => window.Playback && window.UI && UI.current());
+    await page.evaluate(() => Playback.initSpotify());
+
+    await until(
+      () => page.evaluate(() => !!window.fake && !!window.fake.on.player_state_changed),
+      'sdk ready'
+    );
+
+    const say = (id, name) =>
+      page.evaluate((o) => window.fake.say(o), { id, name, paused: false });
+
+    await say('mine', 'Mine');
+
+    const url = await page.evaluate(
+      (list) => {
+        Cat.search = () => Promise.resolve({ tracks: list });
+        return Party.start();
+      },
+      [sp('p1', 'P One'), sp('p2', 'P Two'), sp('p3', 'P Three')]
+    );
+
+    await guest('127.0.0.1', url, 'search', { q: 'p', name: 'Sam' });
+    for (const id of ['p1', 'p2', 'p3'])
+      await guest('127.0.0.1', url, 'add', { uri: 'spotify:track:' + id, name: 'Sam' });
+
+    await until(() => queued.length > 0, 'handed over');
+    await sleep(300);
+    eq(queued.join(), 'p1', 'only one goes to Spotify');
+
+    // spotify plays the same song under another id
+    await say('other', 'P One');
+    await until(() => queued.length > 1, 'the next one goes');
+    eq(queued.join(), 'p1,p2', 'in order');
+    eq(await page.evaluate(() => Party.pickedBy(Playback.state.track)), 'Sam', 'still known');
+
+    await page.evaluate(() => Party.remove(Party.songs()[0]));
+    eq(await page.evaluate(() => window.fake.skips), 0, 'nothing skipped yet');
+
+    await say('p2', 'P Two');
+    await until(() => page.evaluate(() => window.fake.skips === 1), 'the removed one is skipped');
+    eq(queued.join(), 'p1,p2,p3', 'after the next one was put in place');
+    await ctx.close();
+  });
+
+  await test('party queue: a paused TV stays paused, and songs wait for play', async () => {
+    const { ctx, page, url } = await partyPage(songs);
+
+    await page.evaluate((t) => Playback.play([t], 0, { name: 'Album' }), audius('a1', 'Mine'));
+    await until(() => page.evaluate(() => !Playback.state.paused), 'playing');
+    await page.evaluate(() => Playback.pause());
+    await until(() => page.evaluate(() => Playback.state.paused), 'paused');
+
+    await guest('127.0.0.1', url, 'search', { q: 'song', name: 'Sam' });
+    await guest('127.0.0.1', url, 'add', { uri: 'audius:s1', name: 'Sam' });
+    await sleep(300);
+
+    eq(
+      await page.evaluate(() => Playback.state.track.name + Playback.state.paused),
+      'Minetrue',
+      'still paused on the same song'
+    );
+
+    await page.evaluate(() => Playback.toggle());
+
+    await until(
+      () => page.evaluate(() => Playback.queue().map((t) => t.name).join() === 'Mine,Song One'),
+      'queued once it plays'
+    );
+
+    await ctx.close();
+  });
+
+  // a small spotify: songs added by hand play before the rest of the list
+  const spotifyPage = async () => {
+    const { ctx, page } = await newPage(browser, {
+      seed: {
+        'g:profiles': [{ id: 'u1', name: 'Tester', color: '#1ed760', created: 1, spotify: true }],
+        'g:lastProfile': 'u1',
+        'p:u1:spotify': { refresh_token: 'RT', clientId: KEY, linkedAt: 1 }
+      }
+    });
+
+    const plays = [];
+
+    await ctx.route('https://sdk.scdn.co/spotify-player.js', (r) =>
+      r.fulfill({ status: 200, contentType: 'text/javascript', body: FAKE_SDK })
+    );
+
+    await ctx.route('https://api.spotify.com/v1/me/player/queue**', (r) => {
+      if (r.request().method() === 'POST') return r.fulfill({ status: 204, body: '' });
+      return r.fulfill({ status: 500, body: '{}' });
+    });
+
+    await ctx.route('https://api.spotify.com/v1/me/player/play**', (r) => {
+      plays.push(r.request().postDataJSON());
+      return r.fulfill({ status: 204, body: '' });
+    });
+
+    await page.waitForFunction(() => window.Playback && window.UI && UI.current());
+    await page.evaluate(() => Playback.initSpotify());
+
+    await until(
+      () => page.evaluate(() => !!window.fake && !!window.fake.on.player_state_changed),
+      'sdk ready'
+    );
+
+    await page.evaluate(() => {
+      window.song = (id) => ({
+        uri: 'spotify:track:' + id,
+        id: id,
+        name: 'Song ' + id,
+        artist_names: ['A'],
+        cover_small: '',
+        duration: 90000,
+        src: { source: 'spotify' }
+      });
+
+      window.raw = (id) => ({
+        id: id,
+        uri: 'spotify:track:' + id,
+        name: 'Song ' + id,
+        duration_ms: 90000,
+        artists: [{ name: 'A' }],
+        album: { name: 'Al', images: [] }
+      });
+
+      window.tell = (o) =>
+        window.fake.on.player_state_changed({
+          paused: !!o.paused,
+          position: o.position || 0,
+          duration: 90000,
+          shuffle: false,
+          repeat_mode: 0,
+          context: { uri: null },
+          track_window: {
+            current_track: raw(o.id),
+            next_tracks: (o.next || []).map(raw),
+            previous_tracks: []
+          }
+        });
+    });
+
+    return { ctx, page, plays };
+  };
+
+  await test('picking a song you added skips to it, so Spotify does not play it twice', async () => {
+    const { ctx, page, plays } = await spotifyPage();
+
+    await page.evaluate(() => {
+      window.left = ['a1', 'a2', 'c1', 'c2'];
+
+      window.fake.nextTrack = function () {
+        this.skips++;
+
+        setTimeout(() => {
+          const id = left.shift();
+
+          tell({ id, next: left.slice(0, 2), paused: true });
+          tell({ id, next: left.slice(0, 2) });
+        }, 30);
+
+        return Promise.resolve();
+      };
+
+      window.fake.resume = () => Promise.resolve();
+      window.seen = [];
+      tell({ id: 'now', next: ['c1', 'c2'] });
+      Playback.on('track', (t) => seen.push(t.id));
+
+      return Playback.enqueue(song('a1')).then(() => Playback.enqueue(song('a2')));
+    });
+
+    await page.evaluate(() => Playback.jump(2, ['now', 'a1', 'a2', 'c1', 'c2'].map(song)));
+    await until(() => page.evaluate(() => Playback.state.track.id === 'a2'), 'on the picked song');
+    await sleep(300);
+
+    eq(await page.evaluate(() => window.fake.skips), 2, 'two skips');
+    eq(await page.evaluate(() => seen.join()), 'a2', 'the song in between never shows');
+    eq(plays.length, 0, 'no new list was started');
+    eq(await page.evaluate(() => Store.get('spAdded').length), 0, 'both are used up');
+
+    // one from the playlist itself still starts from there
+    await page.evaluate(() => Playback.jump(1, ['a2', 'c1', 'c2'].map(song)));
+    await until(() => plays.length === 1, 'started');
+    eq(plays[0].uris.join(), 'spotify:track:c1,spotify:track:c2', 'from the picked song on');
+    await ctx.close();
+  });
+
+  await test('picking a song you added still plays it when Spotify never gets there', async () => {
+    const { ctx, page, plays } = await spotifyPage();
+
+    await page.evaluate(() => {
+      tell({ id: 'now', next: ['c1'] });
+      return Playback.enqueue(song('a1'));
+    });
+
+    await page.evaluate(() => Playback.jump(1, ['now', 'a1', 'c1'].map(song)));
+    await until(() => plays.length === 1, 'started the old way');
+    eq(plays[0].uris.join(), 'spotify:track:a1,spotify:track:c1', 'the right song');
+    await ctx.close();
+  });
+
+  await test('autoplay: Spotify carries on with similar songs after the last one', async () => {
+    const { ctx, page, plays } = await spotifyPage();
+
+    await page.evaluate(() => {
+      Cat.radio = (t) => Promise.resolve([t, song('old'), song('m1'), song('m2')]);
+      tell({ id: 'old', next: ['last'] });
+      tell({ id: 'last', position: 1000 });
+      UI.go('queue');
+    });
+
+    await until(
+      () => page.evaluate(() => /Autoplay/.test(document.querySelector('#view').textContent)),
+      'the queue page lists what comes next'
+    );
+
+    // a pause in the middle is only a pause
+    await page.evaluate(() => tell({ id: 'last', position: 40000, paused: true }));
+    await sleep(1300);
+    eq(plays.length, 0, 'a pause stays a pause');
+
+    // the end of a playlist, where spotify goes back to its first song
+    await page.evaluate(() => {
+      tell({ id: 'last', position: 89500 });
+      tell({ id: 'old', next: ['last'], paused: true });
+    });
+
+    await until(() => plays.length === 1, 'autoplay started');
+    eq(plays[0].uris.join(), 'spotify:track:m1,spotify:track:m2', 'songs not heard yet');
+    await ctx.close();
+  });
+
+  await test('autoplay: a moment of silence between songs is not the end', async () => {
+    const { ctx, page, plays } = await spotifyPage();
+
+    await page.evaluate(() => {
+      Cat.radio = (t) => Promise.resolve([t, song('m1')]);
+      tell({ id: 'last', position: 89500 });
+      tell({ id: 'last', paused: true });
+      setTimeout(() => tell({ id: 'added' }), 300);
+    });
+
+    await sleep(1600);
+    eq(plays.length, 0, 'left alone');
+    eq(await page.evaluate(() => Playback.state.track.id), 'added', 'the next song plays');
+    await ctx.close();
+  });
+
+  await test('autoplay: free songs carry on, Next works too, and Settings turns it off', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+
+    const end = () =>
+      page.evaluate((list) => {
+        Cat.radio = (t) => Promise.resolve([t].concat(list));
+        Playback.play([list[2]], 0, { name: 'Album' });
+      }, [audius('m1', 'Mix One'), audius('m2', 'Mix Two'), audius('one', 'Only')]);
+
+    const name = () => page.evaluate(() => Playback.state.track.name);
+
+    await end();
+    await until(() => page.evaluate(() => Autoplay.songs().length > 0), 'songs are ready');
+    await page.evaluate(() => Playback.next());
+    eq(await name(), 'Mix One', 'Next goes on to similar songs');
+    eq(await page.evaluate(() => Playback.queue().length), 2, 'as a list');
+
+    await end();
+    await until(() => page.evaluate(() => !Playback.state.paused), 'playing');
+    await page.evaluate(() => Playback.seek(Playback.duration()));
+    await until(async () => /^Mix/.test(await name()), 'carries on by itself', 15000);
+
+    await page.evaluate(() => UI.go('settings'));
+    await until(() => page.evaluate(() => /Autoplay: on/.test(document.body.textContent)), 'row');
+
+    await page.evaluate(() => {
+      [].slice
+        .call(document.querySelectorAll('#view .f'))
+        .filter((e) => /Autoplay: on/.test(e.textContent))
+        .pop()
+        .click();
+    });
+
+    ok(await page.evaluate(() => /Autoplay: off/.test(document.body.textContent)), 'says off');
+
+    await end();
+    await until(() => page.evaluate(() => !Playback.state.paused), 'playing again');
+    await page.evaluate(() => Playback.seek(Playback.duration()));
+    await until(() => page.evaluate(() => Playback.state.paused), 'stopped', 15000);
+    await sleep(500);
+    eq(await name(), 'Only', 'the music stops');
+    await ctx.close();
+  });
+
+  await test('autoplay: the sleep timer and party songs come first', async () => {
+    const { ctx, page, plays } = await spotifyPage();
+
+    await page.evaluate(() => {
+      Cat.radio = (t) => Promise.resolve([t, song('m1')]);
+      tell({ id: 'last', position: 89500 });
+      Playback.sleep('track');
+    });
+
+    await until(() => page.evaluate(() => Playback.state.paused), 'asleep');
+    await page.evaluate(() => tell({ id: 'last', paused: true }));
+    await sleep(1600);
+    eq(plays.length, 0, 'stays asleep');
+
+    await page.evaluate(() => {
+      Playback.sleep(0);
+      Party.active = () => true;
+      Party.songs = () => [{}];
+    });
+
+    await sleep(5200);
+
+    await page.evaluate(() => {
+      tell({ id: 'last', position: 89500 });
+      tell({ id: 'last', paused: true });
+    });
+
+    await sleep(1600);
+    eq(plays.length, 0, 'leaves it to the party');
+    await ctx.close();
+  });
+
+  const choose = (page, label) =>
+    page.evaluate((label) => {
+      const row = [].slice
+        .call(document.querySelectorAll('.dlist .drow'))
+        .filter((e) => e.textContent === label)[0];
+
+      row.click();
+    }, label);
+
+  const choices = (page) =>
+    page.evaluate(() =>
+      [].slice.call(document.querySelectorAll('.dlist .drow')).map((e) => e.textContent).join()
+    );
+
+  await test('songs you add play in the order you added them', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+
+    const queue = await page.evaluate((s) => {
+      Playback.play([s[0], s[1]], 0, { name: 'Album' });
+      Playback.enqueue(s[2]);
+      Playback.enqueue(s[3]);
+      return Playback.queue().map((t) => t.name).join();
+    }, [audius('a', 'Now'), audius('b', 'Album Two'), audius('c', 'First'), audius('d', 'Second')]);
+
+    eq(queue, 'Now,First,Second,Album Two', 'added songs come first, in order');
+    await ctx.close();
+  });
+
+  await test('a whole playlist goes in the queue or in another playlist', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+
+    await page.evaluate(async (s) => {
+      const from = Library.createPlaylist('From');
+
+      // ids come from the clock
+      await new Promise((r) => setTimeout(r, 5));
+
+      const to = Library.createPlaylist('To');
+
+      window.toId = to.id;
+      s.slice(1).forEach((t) => Library.addToPlaylist(from.id, t));
+      Library.addToPlaylist(to.id, s[1]);
+      Playback.play([s[0]], 0, { name: 'Album' });
+      UI.go('playlist', from.id);
+    }, [audius('a', 'Now'), audius('b', 'One'), audius('c', 'Two'), audius('d', 'Three')]);
+
+    const open = () =>
+      page.evaluate(() => {
+        [].slice
+          .call(document.querySelectorAll('#view .abtn'))
+          .filter((e) => e.textContent === 'Add to')[0]
+          .click();
+      });
+
+    await open();
+    await until(async () => /To/.test(await choices(page)), 'playlists listed');
+    eq(await choices(page), 'The queue,New playlist,To', 'not the playlist they are in');
+    await choose(page, 'The queue');
+
+    await until(
+      () => page.evaluate(() => Playback.queue().map((t) => t.name).join() === 'Now,One,Two,Three'),
+      'all of them queued'
+    );
+
+    await open();
+    await until(async () => /To/.test(await choices(page)), 'playlists listed again');
+    await choose(page, 'To');
+
+    await until(
+      () =>
+        page.evaluate(
+          () => Library.getPlaylist(toId).tracks.map((t) => t.name).join() === 'One,Two,Three'
+        ),
+      'the new ones were added once'
+    );
+
+    await until(
+      () => page.evaluate(() => /Added 2 songs to To/.test(document.querySelector('#toast').textContent)),
+      'says how many'
+    );
+
+    await ctx.close();
+  });
+
+  await test('many songs at once with Spotify', async () => {
+    const { ctx, page } = await spotifyPage();
+    const queued = [];
+    const sent = [];
+
+    await ctx.route('https://api.spotify.com/v1/me/player/queue?uri=**', (r) => {
+      queued.push(new URL(r.request().url()).searchParams.get('uri').slice(14));
+      if (queued.length === 4) return r.fulfill({ status: 403, body: '{"error":{"message":"No"}}' });
+      return r.fulfill({ status: 204, body: '' });
+    });
+
+    await ctx.route('https://api.spotify.com/v1/playlists/pl/items', (r) => {
+      sent.push(r.request().postDataJSON().uris.length);
+      return r.fulfill({ status: 201, contentType: 'application/json', body: '{}' });
+    });
+
+    const got = await page.evaluate(async () => {
+      const many = [];
+
+      for (let i = 0; i < 130; i++) many.push(song('s' + i));
+      tell({ id: 'now', next: ['c1'] });
+
+      return [
+        await Playback.enqueueAll(many.slice(0, 3)),
+        await Playback.enqueueAll(many.slice(3, 9)),
+        await Lib.addToPlaylist({ id: 'pl' }, many)
+      ];
+    });
+
+    eq(got.join(), '3,0,130', 'counts what really went in');
+    eq(queued.join(), 's0,s1,s2,s3', 'in order, and stops when refused');
+    eq(sent.join(), '100,30', 'a hundred at a time');
+    await ctx.close();
+  });
+
+  await test('party queue: the TV can add songs too, behind the ones with more votes', async () => {
+    const { ctx, page, url } = await partyPage(songs);
+
+    await page.evaluate((t) => Playback.play([t], 0, { name: 'Album' }), audius('a1', 'Mine'));
+    await until(() => page.evaluate(() => !Playback.state.paused), 'playing');
+
+    await page.evaluate((list) => {
+      UI.go('home');
+      Party.add([list[0]]);
+      Party.add([list[1], list[0]]);
+      Party.add([list[2]]);
+    }, [audius('t1', 'Tv One'), audius('t2', 'Tv Two'), audius('t3', 'Tv Three')]);
+
+    const order = () => page.evaluate(() => Party.songs().map((i) => i.track.name).join());
+
+    eq(await order(), 'Tv One,Tv Two,Tv Three', 'in order, and none twice');
+
+    await guest('127.0.0.1', url, 'vote', { uri: 'audius:t3', name: 'Sam' });
+    await until(async () => (await order()) === 'Tv One,Tv Three,Tv Two', 'votes still count');
+
+    // yours in the normal queue goes in front of the rest of the party
+    await page.evaluate((t) => Playback.enqueue(t), audius('q', 'Queued'));
+
+    eq(
+      await page.evaluate(() => Playback.queue().map((t) => t.name).join()),
+      'Mine,Tv One,Queued',
+      'after the party song that is up next'
+    );
+
+    await page.evaluate((t) => {
+      Playback.next();
+      UI.go('queue');
+      document.querySelector('.npv-add').click();
+    });
+
+    await until(async () => /^The party,The queue/.test(await choices(page)), 'the party is offered');
     await ctx.close();
   });
 

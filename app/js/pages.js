@@ -919,6 +919,25 @@ var Account = (function () {
 
       paint();
 
+      var ap = row(s, 'queue', '', '', function () {
+        Autoplay.on(!Autoplay.on());
+        paintAutoplay();
+      });
+
+      function paintAutoplay() {
+        var on = Autoplay.on();
+
+        ap.querySelector('.t').textContent = 'Autoplay: ' + (on ? 'on' : 'off');
+
+        ap.querySelector('.s').textContent = on
+          ? 'Similar songs keep playing when your queue runs out'
+          : 'The music stops when your queue runs out';
+
+        ap.classList.toggle('on', on);
+      }
+
+      paintAutoplay();
+
       var fr = row(s, 'music', '', '', function () {});
       var STEPS = [0, 3000, 6000, 9000, 12000];
 
@@ -1056,6 +1075,8 @@ var Account = (function () {
       }
 
       paintUp();
+
+      row(s, 'star', 'What’s new', 'What changed in this version', UI.latestNotes);
 
       row(s, 'text', 'Diagnostics', 'What TuneDeck logged on this TV, for bug reports', showLog);
 

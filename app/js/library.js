@@ -138,23 +138,32 @@ var Library = (function () {
     return p;
   }
 
-  function addToPlaylist(id, t) {
-    var l = playlists();
+  // takes one song or many, and says how many were new
+  function addToPlaylist(id, songs) {
+    var l = playlists(),
+      count = 0;
 
     l.forEach(function (p) {
-      if (
-        p.id === id &&
-        p.tracks &&
-        !p.tracks.some(function (x) {
-          return x.uri === t.uri;
-        })
-      ) {
+      if (p.id !== id || !p.tracks) return;
+
+      var there = {};
+
+      p.tracks.forEach(function (x) {
+        there[x.uri] = true;
+      });
+
+      [].concat(songs).forEach(function (t) {
+        if (there[t.uri]) return;
+
+        there[t.uri] = true;
+        count++;
         p.tracks.push(strip(t));
         if (!p.cover) p.cover = t.album_cover_url;
-      }
+      });
     });
 
     setList('playlists', l);
+    return count;
   }
 
   function removePlaylist(id) {

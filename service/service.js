@@ -8,6 +8,7 @@ var Service = require('webos-service'),
 var pkg = require('./package.json');
 var service = new Service(pkg.name);
 var MAX_SESSION = 30 * 60 * 1000;
+var MAX_PARTY = 12 * 60 * 60 * 1000;
 
 var session = null,
   starting = [],
@@ -81,6 +82,17 @@ function endSession(reason) {
   release();
 }
 
+function expire() {
+  if (session && session.party && Date.now() - session.party.at < MAX_PARTY) {
+    timer = setTimeout(expire, MAX_SESSION);
+    return;
+  }
+
+  endSession(
+    'The phone connection was open for a long time and has been closed. Start again from the TV.'
+  );
+}
+
 function ensureSession(cb) {
   if (session) return cb(null, session);
   starting.push(cb);
@@ -89,6 +101,7 @@ function ensureSession(cb) {
 
   var s = new Session({
     phoneHtml: path.join(__dirname, 'phone.html'),
+    partyHtml: path.join(__dirname, 'party.html'),
     onEvent: function (ev) {
       if (ev.event === 'closed') return endSession(ev.reason);
       broadcast(ev);
@@ -110,11 +123,7 @@ function ensureSession(cb) {
 
     session = s;
 
-    timer = setTimeout(function () {
-      endSession(
-        'The phone connection was open for 30 minutes and has been closed. Start again from the TV.'
-      );
-    }, MAX_SESSION);
+    timer = setTimeout(expire, MAX_SESSION);
 
     waiting.forEach(function (f) {
       f(null, s);
@@ -161,6 +170,27 @@ service.register(
 service.register('login', function (m) {
   if (!session) return refuse(m, 'No phone session is open');
   session.setLogin(m.payload || {});
+  reply(m, {});
+});
+
+service.register('party', function (m) {
+  if (!session) return refuse(m, 'No phone session is open');
+
+  if ((m.payload || {}).on) return reply(m, { url: session.startParty() });
+
+  session.endParty();
+  reply(m, {});
+});
+
+service.register('partyState', function (m) {
+  if (session && session.party) session.party.state = (m.payload || {}).state || null;
+  reply(m, {});
+});
+
+service.register('partyReply', function (m) {
+  var p = m.payload || {};
+
+  if (session && session.party) session.party.answer(String(p.id), p.status || 200, p.data || {});
   reply(m, {});
 });
 

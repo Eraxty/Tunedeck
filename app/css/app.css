@@ -476,6 +476,15 @@ h3 {
   margin: 28px 0 8px;
   font-size: 26px;
 }
+.queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+.party-controls {
+  margin-top: 24px;
+}
 .empty {
   padding: 48px 0;
   max-width: 720px;
@@ -877,6 +886,9 @@ h3 {
 }
 .abtn.primary .ic {
   margin-left: 4px;
+}
+.abtn.primary.playing .ic {
+  margin-left: 0;
 }
 .abtn.focus {
   box-shadow: 0 0 0 3px var(--spice-text);
@@ -2009,6 +2021,7 @@ h3 {
   padding: 10px 0;
   color: rgba(255, 255, 255, 0.32);
   transition: color 0.3s;
+  cursor: pointer;
 }
 .ln.past {
   color: rgba(255, 255, 255, 0.6);
@@ -2617,6 +2630,7 @@ h3 {
 }
 .ln.out {
   color: transparent;
+  pointer-events: none;
 }
 .no-cover .pl-shade {
   background: linear-gradient(180deg, var(--accent-art), rgba(0, 0, 0, 0.55));

@@ -1,0 +1,365 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>TuneDeck party</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0 auto;
+        padding: 18px 16px 90px;
+        max-width: 560px;
+        font-family:
+          system-ui,
+          -apple-system,
+          sans-serif;
+        line-height: 1.4;
+        color: #fff;
+        background: #121212;
+      }
+      h1 {
+        margin: 4px 0 14px;
+        font-size: 26px;
+      }
+      h2 {
+        margin: 26px 0 8px;
+        font-size: 18px;
+      }
+      p,
+      .sub {
+        color: #b3b3b3;
+      }
+      input {
+        width: 100%;
+        padding: 14px 16px;
+        border: 1px solid #333;
+        border-radius: 12px;
+        font: inherit;
+        color: #fff;
+        background: #1e1e1e;
+      }
+      #who {
+        margin-bottom: 10px;
+      }
+      .song {
+        display: flex;
+        align-items: center;
+        padding: 8px 0;
+      }
+      .song img,
+      .song .blank {
+        flex: none;
+        width: 48px;
+        height: 48px;
+        margin-right: 12px;
+        border-radius: 6px;
+        background: #2a2a2a;
+      }
+      .text {
+        flex: 1;
+        min-width: 0;
+      }
+      .text div {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .name {
+        font-weight: 600;
+      }
+      .sub {
+        font-size: 14px;
+      }
+      button {
+        flex: none;
+        min-width: 64px;
+        min-height: 44px;
+        margin-left: 10px;
+        padding: 0 16px;
+        border: 0;
+        border-radius: 999px;
+        font: inherit;
+        font-weight: 700;
+        color: #fff;
+        background: #2a2a2a;
+      }
+      button.go,
+      button.on {
+        color: #000;
+        background: #1ed760;
+      }
+      button[disabled] {
+        opacity: 0.45;
+      }
+      #msg {
+        position: fixed;
+        left: 16px;
+        right: 16px;
+        bottom: 20px;
+        max-width: 528px;
+        margin: 0 auto;
+        padding: 14px 18px;
+        border-radius: 12px;
+        font-weight: 600;
+        color: #000;
+        background: #fff;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Add a song to the TV</h1>
+    <div id="party">
+      <input id="who" placeholder="Your name" maxlength="20" autocomplete="off" />
+      <input
+        id="q"
+        type="search"
+        placeholder="Search for a song"
+        maxlength="100"
+        autocomplete="off"
+      />
+      <div id="results"></div>
+      <h2 id="nowHead" hidden>Playing now</h2>
+      <div id="now"></div>
+      <h2>Coming up</h2>
+      <p id="empty">Nothing yet. Add the first song.</p>
+      <div id="next"></div>
+      <div id="list"></div>
+    </div>
+    <p id="over" hidden>The party is over. Scan the new code on the TV to join the next one.</p>
+    <div id="msg" hidden></div>
+    <script>
+      var $ = function (id) {
+        return document.getElementById(id);
+      };
+
+      var over = false,
+        msgTimer = 0,
+        searchTimer = 0,
+        searching = false,
+        drawn = '';
+
+      function say(text) {
+        $('msg').textContent = text;
+        $('msg').hidden = false;
+        clearTimeout(msgTimer);
+
+        msgTimer = setTimeout(function () {
+          $('msg').hidden = true;
+        }, 3000);
+      }
+
+      function partyOver() {
+        over = true;
+        $('party').hidden = true;
+        $('over').hidden = false;
+      }
+
+      function call(path, body) {
+        var opts = body ? { method: 'POST', body: JSON.stringify(body) } : {};
+
+        return fetch('api/' + path, opts).then(
+          function (r) {
+            if (r.status === 410) {
+              partyOver();
+              throw new Error('The party is over.');
+            }
+
+            return r.json().then(function (j) {
+              if (!r.ok) throw new Error(j.error || 'That didn’t work. Try again.');
+              return j;
+            });
+          },
+          function () {
+            throw new Error('Can’t reach the TV. Are you on the same Wi-Fi?');
+          }
+        );
+      }
+
+      function ask(path, body) {
+        body.name = $('who').value;
+
+        return call(path, body).then(
+          function (j) {
+            if (j.message) say(j.message);
+            refresh();
+            return j;
+          },
+          function (e) {
+            say(e.message);
+            throw e;
+          }
+        );
+      }
+
+      function div(cls, text) {
+        var d = document.createElement('div');
+
+        d.className = cls;
+        if (text) d.textContent = text;
+        return d;
+      }
+
+      function row(song, sub) {
+        var r = div('song'),
+          text = div('text'),
+          pic = div('blank');
+
+        if (/^https:\/\//.test(song.cover || '')) {
+          pic = document.createElement('img');
+          pic.alt = '';
+          pic.src = song.cover;
+        }
+
+        text.appendChild(div('name', song.name));
+        text.appendChild(div('sub', sub));
+        r.appendChild(pic);
+        r.appendChild(text);
+        return r;
+      }
+
+      function button(label, cls, fn) {
+        var b = document.createElement('button');
+
+        b.textContent = label;
+        b.className = cls;
+
+        b.onclick = function () {
+          b.disabled = true;
+
+          fn().then(
+            function () {
+              b.disabled = false;
+            },
+            function () {
+              b.disabled = false;
+            }
+          );
+        };
+
+        return b;
+      }
+
+      function by(song) {
+        return song.artist + ' · ' + (song.mine ? 'you' : song.by);
+      }
+
+      function fill(id, song, note) {
+        $(id).innerHTML = '';
+        if (song) $(id).appendChild(row(song, by(song) + note));
+      }
+
+      function draw(s) {
+        var text = JSON.stringify(s);
+
+        // leave the buttons alone while nothing changed
+        if (text === drawn) return;
+        drawn = text;
+
+        $('nowHead').hidden = !s.now;
+        fill('now', s.now, '');
+        fill('next', s.next, ' · up next');
+        $('empty').hidden = !!(s.next || s.list.length);
+        $('list').innerHTML = '';
+
+        s.list.forEach(function (song) {
+          var r = row(song, by(song));
+
+          if (song.mine)
+            r.appendChild(
+              button('Remove', '', function () {
+                return ask('remove', { uri: song.uri });
+              })
+            );
+
+          r.appendChild(
+            button('▲ ' + song.votes, song.voted ? 'on' : '', function () {
+              return ask('vote', { uri: song.uri });
+            })
+          );
+
+          $('list').appendChild(r);
+        });
+      }
+
+      function refresh() {
+        if (over) return Promise.resolve();
+
+        return call('state').then(draw, function () {});
+      }
+
+      function search() {
+        var q = $('q').value.trim();
+
+        if (q.length < 2) {
+          $('results').innerHTML = '';
+          return;
+        }
+
+        // one at a time, the newest words go once the last search is back
+        if (searching) return;
+        searching = true;
+
+        function done() {
+          searching = false;
+          if ($('q').value.trim() === q) return true;
+          search();
+          return false;
+        }
+
+        call('search', { q: q, name: $('who').value }).then(
+          function (j) {
+            if (!done()) return;
+
+            $('results').innerHTML = '';
+            if (!j.songs.length) $('results').appendChild(div('sub', 'No songs found.'));
+
+            j.songs.forEach(function (song) {
+              var r = row(song, song.artist);
+
+              r.appendChild(
+                button('Add', 'go', function () {
+                  return ask('add', { uri: song.uri });
+                })
+              );
+
+              $('results').appendChild(r);
+            });
+          },
+          function (e) {
+            if (done()) say(e.message);
+          }
+        );
+      }
+
+      $('q').oninput = function () {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(search, 450);
+      };
+
+      try {
+        $('who').value = localStorage.getItem('name') || '';
+      } catch (e) {}
+
+      $('who').onchange = function () {
+        try {
+          localStorage.setItem('name', this.value);
+        } catch (e) {}
+      };
+
+      setInterval(function () {
+        if (!document.hidden) refresh();
+      }, 4000);
+
+      refresh();
+    </script>
+  </body>
+</html>

@@ -487,7 +487,7 @@ var UI = (function () {
         };
 
         add.onclick = function () {
-          addToPlaylist(t);
+          addTo(t);
         };
 
         r.appendChild(like);
@@ -593,6 +593,38 @@ var UI = (function () {
     return b;
   }
 
+  function paintPlayBtn(b) {
+    var on = Playback.isContext(b._ctx) && !Playback.state.paused;
+
+    if (b._on === on) return;
+
+    b._on = on;
+    b.innerHTML = Icon(on ? 'pause' : 'play', 40);
+    b.classList.toggle('playing', on);
+  }
+
+  function syncPlayBtns() {
+    $$('.c-page-play', els.view).forEach(paintPlayBtn);
+  }
+
+  // the big round button: starts the page's songs, or pauses them if they are already on
+  function playBtn(parent, ctx, start) {
+    var b = actionBtn(
+      parent,
+      'play',
+      '',
+      function () {
+        if (Playback.isContext(ctx)) Playback.toggle();
+        else start();
+      },
+      'primary default c-page-play'
+    );
+
+    b._ctx = ctx;
+    paintPlayBtn(b);
+    return b;
+  }
+
   function shuffleBtn(parent) {
     return actionBtn(
       parent,
@@ -606,7 +638,7 @@ var UI = (function () {
     );
   }
 
-  var TOP = ['home', 'search', 'library', 'market', 'settings', 'queue'];
+  var TOP = ['home', 'search', 'library', 'market', 'settings'];
 
   function go(id, arg, noPush) {
     if (!views[id]) id = 'home';
@@ -636,12 +668,18 @@ var UI = (function () {
       b.classList.toggle('active', b.getAttribute('data-id') === id);
     });
 
-    var vs = els.view,
-      root = vs.firstElementChild;
+    $$('.c-queue').forEach(function (b) {
+      b.classList.toggle('on', id === 'queue');
+    });
 
-    if (root._cleanup) root._cleanup();
-    root._cleanup = null;
-    root.innerHTML = '';
+    var vs = els.view,
+      old = vs.firstElementChild,
+      root = h('div', 'in');
+
+    if (old._cleanup) old._cleanup();
+
+    // a new root each time, so a page that loads late can't draw over this one
+    vs.replaceChild(root, old);
     Focus.resetScroll(vs);
     els.main.style.removeProperty('--tint');
     views[id](root, arg);
@@ -665,6 +703,15 @@ var UI = (function () {
 
     if (current !== 'home') return go('home');
     confirmExit();
+  }
+
+  function openQueue() {
+    if (current !== 'queue') go('queue');
+  }
+
+  function toggleQueue() {
+    if (current === 'queue') back();
+    else go('queue');
   }
 
   function refresh() {
@@ -728,7 +775,16 @@ var UI = (function () {
     return { el: el, close: close };
   }
 
-  function dialog(title, body, buttons) {
+  // opts.hold ignores presses for that many ms, for boxes that open on their own
+  function dialog(title, body, buttons, opts) {
+    opts = opts || {};
+
+    var opened = Date.now();
+
+    function early() {
+      return Date.now() - opened < (opts.hold || 0);
+    }
+
     var onBack = (buttons || []).filter(function (b) {
       return b.back;
     })[0];
@@ -740,13 +796,14 @@ var UI = (function () {
         '</h2><div class="dbody">' +
         (body || '') +
         '</div><div class="dbtns"></div></div>',
-      { onBack: onBack && onBack.onClick }
+      { onBack: onBack && onBack.onClick, onClose: opts.onClose, key: early }
     );
 
     (buttons || []).forEach(function (b, i) {
       var e = h('button', 'pill f' + (i === 0 ? ' primary default' : ''), esc(b.label));
 
       e.onclick = function () {
+        if (early()) return;
         if (b.keep !== true) d.close();
         if (b.onClick) b.onClick(d);
       };
@@ -770,6 +827,19 @@ var UI = (function () {
   }
 
   var NOTES = {
+    '0.7.2': [
+      'Party queue: friends scan a code and add songs from their phones, and the most voted one plays next. It is on the Queue page.',
+      'Autoplay: similar songs keep playing when your queue runs out. Settings > Playback turns it off.',
+      'Playlists, albums and Liked Songs have an Add to button, which puts all their songs in the queue or in another playlist.',
+      'Free songs you add to the queue play in the order you added them.',
+      'Picking a song you added to the queue no longer plays it a second time later.',
+      'The queue button closes the queue again and takes you back to where you were.',
+      'The big play button on playlists, albums, artists and podcasts turns into pause while they play.',
+      'Shuffle starts playlists and Liked Songs on a random song instead of always the first.',
+      'A page that loads slowly no longer appears on top of the one you moved on to.',
+      'Click a line in the lyrics to jump to that part of the song.',
+      'Missed this box? Settings has it under About.'
+    ],
     '0.7.1': [
       'The TV screensaver no longer starts while music is playing. It comes back as usual when you pause.'
     ],
@@ -781,27 +851,47 @@ var UI = (function () {
     ]
   };
 
+  function showNotes(versions, opts) {
+    var lines = [];
+
+    versions.forEach(function (v) {
+      lines = lines.concat(NOTES[v]);
+    });
+
+    var body = '<ul class="notes"><li>' + lines.map(esc).join('</li><li>') + '</li></ul>';
+
+    dialog('New in ' + versions[0], body, [{ label: 'OK', back: true }], opts);
+  }
+
+  function latestNotes() {
+    showNotes(Object.keys(NOTES).slice(0, 1));
+  }
+
   function whatsNew() {
     var v = CFG.version,
       seen = Store.gget('seenNotes', null);
 
-    if (seen === v || !NOTES[v]) return;
+    if (seen === v) return;
 
-    Store.gset('seenNotes', v);
+    function done() {
+      Store.gset('seenNotes', v);
+    }
+
+    var missed = Object.keys(NOTES)
+      .filter(function (n) {
+        return seen ? Updates.newer(n, seen) : n === v;
+      })
+      .slice(0, 3);
 
     // a fresh install has nothing to catch up on
-    if (!seen && firstRun) return;
+    if (!missed.length || (!seen && firstRun)) return done();
 
-    var body =
-      '<ul class="notes"><li>' +
-      NOTES[v]
-        .map(function (n) {
-          return esc(n);
-        })
-        .join('</li><li>') +
-      '</li></ul>';
+    if (Focus.inLayer()) {
+      setTimeout(whatsNew, 1000);
+      return;
+    }
 
-    dialog('New in ' + v, body, [{ label: 'OK', back: true }]);
+    showNotes(missed, { hold: 800, onClose: done });
   }
 
   function confirmExit() {
@@ -833,39 +923,86 @@ var UI = (function () {
     );
   }
 
-  function addToPlaylist(t) {
+  function countSongs(n) {
+    return n + (n === 1 ? ' song' : ' songs');
+  }
+
+  function toQueue(songs) {
+    var list = songs.length > 1 ? songs.filter(Playback.allows) : songs;
+
+    if (!list.length) return toast('Every song here is one you asked to skip');
+    if (list.length > 1) toast('Adding to the queue…');
+
+    Playback.enqueueAll(list).then(function (n) {
+      if (!n) return;
+
+      if (songs.length === 1) toast('Added to the queue');
+      else if (n < songs.length) toast('Added ' + n + ' of ' + songs.length + ' songs to the queue');
+      else toast('Added ' + countSongs(n) + ' to the queue');
+    });
+  }
+
+  function toPlaylist(p, songs) {
+    Lib.addToPlaylist(p, songs).then(
+      function (n) {
+        if (!n) toast('Already in ' + p.name);
+        else if (songs.length === 1) toast('Added to ' + p.name);
+        else toast('Added ' + countSongs(n) + ' to ' + p.name);
+      },
+      function (e) {
+        toast(e.message);
+      }
+    );
+  }
+
+  // one song or many, from is the playlist they are already in
+  function addTo(songs, from) {
+    songs = [].concat(songs).filter(function (t) {
+      return t && t.src;
+    });
+
+    if (!songs.length) return toast('Nothing here can be played');
+
     var d = layer(
       'dialog-layer',
-      '<div class="dialog"><h2>Add to</h2><div class="dlist vs"><div class="in"></div></div></div>'
+      '<div class="dialog"><h2>' +
+        (songs.length > 1 ? 'Add ' + countSongs(songs.length) + ' to' : 'Add to') +
+        '</h2><div class="dlist vs"><div class="in"></div></div></div>'
     );
 
     var list = $('.dlist .in', d.el);
 
-    var qb = h(
-      'button',
-      'drow f default',
-      '<span class="dcov new">' + Icon('queue', 30) + '</span><span>The queue</span>'
-    );
+    function choice(cover, label, onPick) {
+      var b = h('button', 'drow f', cover + '<span>' + esc(label) + '</span>');
 
-    qb.onclick = function () {
-      d.close();
-      Playback.enqueue(t);
-      toast('Added to the queue');
-    };
+      b.onclick = function () {
+        d.close();
+        onPick();
+      };
 
-    list.appendChild(qb);
+      if (!list.children.length) b.classList.add('default');
+      list.appendChild(b);
+    }
 
-    var nb = h(
-      'button',
-      'drow f',
-      '<span class="dcov new">' + Icon('plus', 30) + '</span><span>New playlist</span>'
-    );
+    function pic(icon) {
+      return '<span class="dcov new">' + Icon(icon, 30) + '</span>';
+    }
 
-    nb.onclick = function () {
-      d.close();
+    if (Party.active())
+      choice(pic('phone'), 'The party', function () {
+        var n = Party.add(songs);
 
+        if (!n) toast('Already in the party');
+        else toast('Added ' + (songs.length === 1 ? '' : countSongs(n) + ' ') + 'to the party');
+      });
+
+    choice(pic('queue'), 'The queue', function () {
+      toQueue(songs);
+    });
+
+    choice(pic('plus'), 'New playlist', function () {
       askText('Name your playlist', 'My playlist', 'Create', function (name) {
-        Lib.createPlaylist(name, t).then(
+        Lib.createPlaylist(name, songs).then(
           function () {
             toast('Added to ' + name);
             buildLibrary();
@@ -875,35 +1012,24 @@ var UI = (function () {
           }
         );
       });
-    };
-
-    list.appendChild(nb);
+    });
 
     Lib.editablePlaylists().then(function (pls) {
       pls.forEach(function (p) {
-        var b = h(
-          'button',
-          'drow f',
-          '<span class="dcov"' + bg(p.cover) + '></span><span>' + esc(p.name) + '</span>'
-        );
+        if (from && p.id === from) return;
 
-        b.onclick = function () {
-          d.close();
-
-          Lib.addToPlaylist(p, t).then(
-            function () {
-              toast('Added to ' + p.name);
-            },
-            function (e) {
-              toast(e.message);
-            }
-          );
-        };
-
-        list.appendChild(b);
+        choice('<span class="dcov"' + bg(p.cover) + '></span>', p.name, function () {
+          toPlaylist(p, songs);
+        });
       });
 
       lazy(list);
+    });
+  }
+
+  function addBtn(parent, songs, from) {
+    actionBtn(parent, 'queue', 'Add to', function () {
+      addTo(songs(), from);
     });
   }
 
@@ -1308,9 +1434,7 @@ var UI = (function () {
       'tipb'
     ).setAttribute('data-tip', 'Lyrics');
 
-    ctlBtn(right, 'queue', function () {
-      go('queue');
-    });
+    ctlBtn(right, 'queue', toggleQueue, 'c-queue');
 
     els.npvBtn = ctlBtn(right, 'panel', function () {
       setNpv(!npvOpen);
@@ -1792,7 +1916,7 @@ var UI = (function () {
     $('.c-like', p).onclick = likeCurrent;
 
     $('.npv-add', p).onclick = function () {
-      addToPlaylist(t);
+      addTo(t);
     };
 
     $('.lyr-card', p).onclick = function () {
@@ -1868,7 +1992,7 @@ var UI = (function () {
     if (!nb) return;
 
     var q = Playback.queue(),
-      n = q[Playback.index() + 1],
+      n = q[Playback.index() + 1] || Autoplay.songs()[0],
       key = n ? n.uri : '-';
 
     if (nb._key === key) return;
@@ -2155,9 +2279,9 @@ var UI = (function () {
       'queue',
       function () {
         L.close();
-        go('queue');
+        openQueue();
       },
-      '',
+      'c-openq',
       34
     );
 
@@ -2176,6 +2300,12 @@ var UI = (function () {
     );
 
     seekRow($('.pl-foot', L.el));
+
+    $('.pl-lines', L.el).onclick = function (e) {
+      var line = e.target.closest('.ln');
+
+      if (line) seekToLine([].indexOf.call(this.children, line));
+    };
 
     $('.t-cover', L.el).onclick = function () {
       toggle('cover');
@@ -2283,10 +2413,12 @@ var UI = (function () {
     $('.pn-t', P).textContent = t.name;
     $('.pn-a', P).textContent = t.artist_names.join(', ');
 
-    var ctx = Playback.context();
+    var ctx = Playback.context(),
+      guest = Party.pickedBy(t);
 
-    $('.pl-from', P).innerHTML =
-      ctx && ctx.name ? '<span class="dim">Playing from</span> ' + esc(ctx.name) : '';
+    $('.pl-from', P).innerHTML = guest
+      ? '<span class="dim">Added by</span> ' + esc(guest)
+      : ctx && ctx.name ? '<span class="dim">Playing from</span> ' + esc(ctx.name) : '';
 
     $('.pl-off', P).textContent = syncLabel(t);
     applyPlayerMode();
@@ -2364,6 +2496,15 @@ var UI = (function () {
       '”.</p>';
   }
 
+  function seekToLine(i) {
+    var t = Playback.state.track,
+      line = lyr.lines[i];
+
+    if (!t || !line) return;
+    Playback.seek(line.t - Lyrics.offset(t.uri));
+    lyricTick(Playback.position());
+  }
+
   function syncLabel(t) {
     var o = Lyrics.songOffset(t.uri);
 
@@ -2439,14 +2580,21 @@ var UI = (function () {
     Playback.on('track', onTrack);
     Playback.on('state', onState);
     Playback.on('queue', fillNext);
+    Playback.on('state', syncPlayBtns);
+    Playback.on('queue', syncPlayBtns);
 
     var qT = null;
 
+    function redrawQueue(ms) {
+      clearTimeout(qT);
+
+      qT = setTimeout(function () {
+        if (current === 'queue') refresh();
+      }, ms);
+    }
+
     Playback.on('track', function () {
-      if (current === 'queue') {
-        clearTimeout(qT);
-        qT = setTimeout(refresh, 900);
-      }
+      if (current === 'queue') redrawQueue(900);
     });
 
     // spotify hands over the songs after it hands over the one playing, so the page has to catch up
@@ -2459,8 +2607,12 @@ var UI = (function () {
       if (sig === qSig) return;
 
       qSig = sig;
-      clearTimeout(qT);
-      qT = setTimeout(refresh, 400);
+      redrawQueue(400);
+    });
+
+    Autoplay.onChange(function () {
+      fillNext();
+      if (current === 'queue') redrawQueue(400);
     });
 
     Playback.on('played', function (e) {
@@ -2553,6 +2705,8 @@ var UI = (function () {
     buildLibrary: buildLibrary,
     buildTop: buildTop,
     shuffleBtn: shuffleBtn,
+    playBtn: playBtn,
+    latestNotes: latestNotes,
     h: h,
     esc: esc,
     fmt: fmt,
@@ -2572,7 +2726,7 @@ var UI = (function () {
     askText: askText,
     qr: qr,
     toast: toast,
-    addToPlaylist: addToPlaylist,
+    addBtn: addBtn,
     openPlayer: openPlayer,
     syncTint: function () {
       setArtColor();

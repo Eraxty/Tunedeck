@@ -1009,6 +1009,183 @@ test('session without subscribe is refused; other methods need a session', funct
     });
 });
 
+function party() {
+  return session().then(function (s) {
+    return call('party', { on: true }).then(function (r) {
+      s.party = r.url.match(/:8899\/([a-z0-9]+)\/$/)[1];
+      return s;
+    });
+  });
+}
+
+// a second phone, seen by the tv as another address
+function guestReq(from, method, p, body) {
+  return new Promise(function (resolve, reject) {
+    var r = http.request(
+      {
+        host: '127.0.0.1',
+        port: 8899,
+        path: p,
+        method: method,
+        agent: false,
+        localAddress: from
+      },
+      function (res) {
+        var text = '';
+
+        res.on('data', function (c) {
+          text += c;
+        });
+
+        res.on('end', function () {
+          resolve({ status: res.statusCode, json: JSON.parse(text) });
+        });
+      }
+    );
+
+    r.on('error', reject);
+    if (body) r.write(JSON.stringify(body));
+    r.end();
+  });
+}
+
+test('the party code opens the party and nothing else', function () {
+  return party().then(function (s) {
+    var c = '/' + s.party;
+
+    ok(s.party !== code(s), 'not the sign-in code');
+
+    return Promise.all([
+      req('GET', c + '/'),
+      req('GET', c + '/api/state'),
+      req('GET', c + '/api/info'),
+      req('GET', c + '/api/login/status'),
+      req('POST', c + '/api/clientid', '{}'),
+      req('POST', c + '/api/upload?name=a.csv', 'x'),
+      req('GET', c + '/login'),
+      req('GET', c)
+    ]).then(function (rs) {
+      eq(rs[0].status, 200, 'page');
+      ok(/TuneDeck party/.test(rs[0].body), 'party html');
+      eq(rs[1].json.ready, false, 'no state yet');
+
+      rs.slice(2, 7).forEach(function (r, i) {
+        eq(r.status, 404, 'closed to guests ' + i);
+      });
+
+      eq(rs[7].headers.location, c + '/', 'bare code redirects');
+    });
+  });
+});
+
+test('a guest asks, the app answers, one at a time per guest', function () {
+  return party().then(function (s) {
+    var c = '/' + s.party,
+      first = req('POST', c + '/api/search', JSON.stringify({ q: 'abba', name: ' Sam\u0007 ' }));
+
+    return nextEvent(s, 'party').then(function (ev) {
+      eq(ev.kind, 'search', 'kind');
+      eq(ev.q, 'abba', 'query');
+      eq(ev.name, 'Sam', 'name is cleaned');
+
+      return req('POST', c + '/api/search', JSON.stringify({ q: 'x' }))
+        .then(function (r) {
+          eq(r.status, 429, 'second one waits its turn');
+          return call('partyReply', { id: ev.id, status: 200, data: { songs: [] } });
+        })
+        .then(function () {
+          return first;
+        })
+        .then(function (r) {
+          eq(r.status, 200, 'answered');
+          eq(JSON.stringify(r.json), '{"songs":[]}', 'data');
+        });
+    });
+  });
+});
+
+test('guests see votes and their own songs, never addresses', function () {
+  return party().then(function (s) {
+    var song = {
+      uri: 'u1',
+      name: 'One',
+      artist: 'A',
+      cover: '',
+      by: 'Sam',
+      key: '127.0.0.1',
+      voters: ['127.0.0.1', '10.9.8.7']
+    };
+
+    return call('partyState', { state: { limit: 3, now: null, next: null, list: [song] } })
+      .then(function () {
+        return Promise.all([
+          guestReq('127.0.0.1', 'GET', '/' + s.party + '/api/state'),
+          guestReq('127.0.0.2', 'GET', '/' + s.party + '/api/state')
+        ]);
+      })
+      .then(function (rs) {
+        var mine = rs[0].json.list[0],
+          theirs = rs[1].json.list[0];
+
+        eq(mine.votes, 2, 'votes');
+        ok(mine.mine && mine.voted, 'own song');
+        ok(!theirs.mine && !theirs.voted, 'someone else’s');
+        ok(!/127\.0|10\.9/.test(JSON.stringify(rs[1].json)), 'no addresses');
+      });
+  });
+});
+
+test('ending the party answers waiting phones, and old phones do not close the session', function () {
+  return party().then(function (s) {
+    var c = '/' + s.party,
+      waiting = req('POST', c + '/api/search', JSON.stringify({ q: 'abba' }));
+
+    return nextEvent(s, 'party')
+      .then(function () {
+        return call('party', { on: false });
+      })
+      .then(function () {
+        return waiting;
+      })
+      .then(function (r) {
+        eq(r.status, 410, 'told it is over');
+
+        var polls = [];
+
+        for (var i = 0; i < 40; i++) polls.push(req('GET', c + '/api/state'));
+
+        return Promise.all(polls);
+      })
+      .then(function (rs) {
+        eq(rs[39].status, 410, 'still over');
+        return req('GET', '/' + code(s) + '/api/info');
+      })
+      .then(function (r) {
+        eq(r.status, 200, 'the session is still open');
+        return call('party', { on: true });
+      })
+      .then(function (r) {
+        ok(r.url.indexOf(s.party) < 0, 'the next party has a new code');
+      });
+  });
+});
+
+test('oversize and broken guest requests are refused', function () {
+  return party().then(function (s) {
+    var big = new Array(4000).join('x');
+
+    return Promise.all([
+      req('POST', '/' + s.party + '/api/add', big),
+      req('POST', '/' + s.party + '/api/add', 'nope'),
+      req('GET', '/' + s.party + '/api/add')
+    ]).then(function (rs) {
+      eq(rs[0].status, 413, 'too big');
+      eq(rs[1].status, 400, 'not json');
+      eq(rs[2].status, 404, 'wrong method');
+    });
+  });
+});
+
 test('log lines go to /tmp/tunedeck-app.log', function () {
   var mark = 'test-line-' + Date.now();
 

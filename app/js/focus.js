@@ -382,7 +382,17 @@ var Focus = (function () {
       var el =
         (scope || root()).querySelector('.f.default') || (scope || root()).querySelector('.f');
 
-      if (el) set(el);
+      if (!el || !document.body.contains(el)) return;
+
+      var top = layers[layers.length - 1];
+
+      // a page loading behind a box gets the focus once the box closes
+      if (top && !top.el.contains(el)) {
+        layers[0].prev = el;
+        return;
+      }
+
+      set(el);
     },
     push: function (layer) {
       layer.prev = cur;

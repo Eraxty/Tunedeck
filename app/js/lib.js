@@ -136,21 +136,37 @@ var Lib = (function () {
     });
   }
 
-  function addToPlaylist(p, t) {
-    if (!SpotifyApi.linked() || p.local) {
-      Library.addToPlaylist(p.id, t);
-      return Promise.resolve();
-    }
+  // takes one song or many, resolves to how many went in
+  function addToPlaylist(p, songs) {
+    songs = [].concat(songs);
 
-    if (t.src.source !== 'spotify')
+    if (!SpotifyApi.linked() || p.local)
+      return Promise.resolve(Library.addToPlaylist(p.id, songs));
+
+    var uris = songs
+      .filter(function (t) {
+        return t.src && t.src.source === 'spotify';
+      })
+      .map(function (t) {
+        return t.uri;
+      });
+
+    if (!uris.length)
       return Promise.reject(new Error('Only Spotify songs can go in a Spotify playlist'));
 
-    return SpotifyApi.call('POST', '/playlists/' + p.id + '/items', { uris: [t.uri] }).then(
-      function (r) {
+    // spotify takes 100 at a time
+    function send(from) {
+      if (from >= uris.length) return uris.length;
+
+      return SpotifyApi.call('POST', '/playlists/' + p.id + '/items', {
+        uris: uris.slice(from, from + 100)
+      }).then(function () {
         Cat.forgetCollection('playlist', p.id);
-        return r;
-      }
-    );
+        return send(from + 100);
+      });
+    }
+
+    return send(0);
   }
 
   return {

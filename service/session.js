@@ -9,7 +9,8 @@ var http = require('http'),
   url = require('url'),
   path = require('path'),
   crypto = require('crypto'),
-  Cert = require('./cert');
+  Cert = require('./cert'),
+  Party = require('./party').Party;
 
 var PHONE_PORT = 8899,
   CALLBACK_PORT = 8900;
@@ -291,6 +292,8 @@ function Session(opts) {
   this.bad = 0;
   this.servers = [];
   this.closed = false;
+  this.party = null;
+  this.oldParties = {};
 }
 
 Session.prototype.info = function () {
@@ -361,7 +364,60 @@ Session.prototype.start = function (cb) {
   );
 };
 
+// guests get their own code, it opens the party and nothing else
+Session.prototype.startParty = function () {
+  var self = this;
+
+  if (!this.party)
+    this.party = new Party(
+      randomCode(8),
+      function (ev) {
+        self.emit(ev);
+      },
+      send
+    );
+
+  return 'http://' + this.ip + ':' + PHONE_PORT + '/' + this.party.code + '/';
+};
+
+Session.prototype.endParty = function () {
+  if (!this.party) return;
+
+  this.oldParties[this.party.code] = true;
+  this.party.end();
+  this.party = null;
+};
+
+Session.prototype.guest = function (req, res, p) {
+  var party = this.party,
+    guest = req.connection.remoteAddress || '';
+
+  if (p === '' && req.method === 'GET')
+    return send(res, 200, readCached(this.opts.partyHtml), 'text/html; charset=utf-8');
+
+  if (p === 'api/state' && req.method === 'GET') return send(res, 200, party.view(guest));
+
+  var kind = /^api\/(search|add|vote|remove)$/.exec(p);
+
+  if (!kind || req.method !== 'POST') return send(res, 404, { error: 'not found' });
+
+  readBody(req, 2048, function (err, buf) {
+    var body = null;
+
+    if (err) return send(res, err.status || 400, { error: 'That was too long' });
+
+    try {
+      body = JSON.parse(buf.toString('utf8'));
+    } catch (e) {}
+
+    if (!body || typeof body !== 'object') return send(res, 400, { error: 'Bad request' });
+
+    party.ask(res, guest, kind[1], body);
+  });
+};
+
 Session.prototype.stop = function () {
+  this.endParty();
   this.closed = true;
 
   this.servers.forEach(function (s) {
@@ -397,6 +453,17 @@ Session.prototype.wrong = function (req, res) {
 Session.prototype.phone = function (req, res) {
   var u = url.parse(req.url, true),
     prefix = '/' + this.code;
+
+  var first = u.pathname.split('/')[1];
+
+  // phones left open after a party keep asking, that is not someone guessing codes
+  if (this.oldParties.hasOwnProperty(first))
+    return send(res, 410, 'The party is over. Scan the new code on the TV.', 'text/plain; charset=utf-8');
+
+  if (this.party && first === this.party.code) {
+    if (u.pathname === '/' + first) return redirect(res, '/' + first + '/');
+    return this.guest(req, res, u.pathname.slice(first.length + 2));
+  }
 
   if (u.pathname === prefix) return redirect(res, prefix + '/');
   if (u.pathname.indexOf(prefix + '/') !== 0) return this.wrong(req, res);

@@ -804,17 +804,15 @@
             'Save songs by pressing the heart.'
           );
 
-        UI.actionBtn(
-          act,
-          'play',
-          '',
-          function () {
-            Playback.play(tracks, 0, ctx);
-          },
-          'primary default'
-        );
+        UI.playBtn(act, ctx, function () {
+          Playback.play(tracks, null, ctx);
+        });
 
         UI.shuffleBtn(act);
+
+        UI.addBtn(act, function () {
+          return tracks;
+        });
 
         UI.trackList(body, tracks, {
           onPick: function (i) {
@@ -886,21 +884,26 @@
       if (!q.length)
         return UI.toast(local ? 'This playlist is empty' : 'No playable versions found yet');
 
+      if (i == null) return Playback.play(q, null, ctx);
+
       Playback.play(q, Math.max(0, found[i] ? q.indexOf(found[i]) : 0), ctx);
       if (!found[i]) UI.toast('That song isn’t available, playing the next one');
     }
 
-    UI.actionBtn(
-      act,
-      'play',
-      '',
-      function () {
-        playFrom(0);
-      },
-      'primary default'
-    );
+    UI.playBtn(act, ctx, function () {
+      playFrom(null);
+    });
 
     UI.shuffleBtn(act);
+
+    if (tracks.length)
+      UI.addBtn(
+        act,
+        function () {
+          return found;
+        },
+        p.id
+      );
 
     UI.actionBtn(act, 'trash', 'Remove', function () {
       UI.dialog(
@@ -1012,16 +1015,10 @@
         sub: sub
       });
 
-      UI.actionBtn(
-        act,
-        'play',
-        '',
-        function () {
-          if (tracks && tracks.length) Playback.play(tracks, null, ctx);
-          else if (c.uri) Playback.playContext(ctx);
-        },
-        'primary default'
-      );
+      UI.playBtn(act, ctx, function () {
+        if (tracks && tracks.length) Playback.play(tracks, null, ctx);
+        else if (c.uri) Playback.playContext(ctx);
+      });
 
       UI.shuffleBtn(act);
 
@@ -1046,6 +1043,15 @@
       }
 
       Cat.loadSavedFlags(c).then(paintSave);
+
+      if (tracks && tracks.length)
+        UI.addBtn(
+          act,
+          function () {
+            return tracks;
+          },
+          c.id
+        );
 
       if (c.owner_id)
         UI.actionBtn(act, 'user', c.owner, function () {
@@ -1123,15 +1129,9 @@
           sub: '<b>' + esc(s.owner) + '</b>' + (s.count ? ' · ' + s.count + ' episodes' : '')
         });
 
-        UI.actionBtn(
-          act,
-          'play',
-          '',
-          function () {
-            if (eps.length) Playback.play(eps, resumeIndex(eps), ctx);
-          },
-          'primary default'
-        );
+        UI.playBtn(act, ctx, function () {
+          if (eps.length) Playback.play(eps, resumeIndex(eps), ctx);
+        });
 
         var sv = UI.actionBtn(act, 'plus', 'Follow', function () {
           Cat.toggleSaved(s).then(
@@ -1252,16 +1252,10 @@
           desc: (a.bio || '').slice(0, 160)
         });
 
-        UI.actionBtn(
-          act,
-          'play',
-          '',
-          function () {
-            if (a.uri) Playback.playContext(ctx);
-            else if (top.length) Playback.play(top, 0, ctx);
-          },
-          'primary default'
-        );
+        UI.playBtn(act, ctx, function () {
+          if (a.uri) Playback.playContext(ctx);
+          else if (top.length) Playback.play(top, 0, ctx);
+        });
 
         var fb = UI.actionBtn(act, 'plus', 'Follow', function () {
           Cat.toggleSaved(a).then(
@@ -1336,20 +1330,31 @@
   });
 
   UI.register('queue', function (root) {
-    root.appendChild(h('h1', 'page-title', 'Queue'));
+    var head = h('div', 'queue-head', '<h1>Queue</h1>'),
+      body = h('div');
 
-    var body = h('div');
-
+    root.appendChild(head);
     root.appendChild(body);
+
+    UI.actionBtn(head, 'phone', Party.active() ? 'Party is on' : 'Party queue', function () {
+      UI.go('party');
+    }).classList.toggle('on', Party.active());
+
     body.appendChild(h('p', 'dim pad', 'Loading your queue…'));
+
+    // the remote starts on the songs, not on the button above them
+    function land() {
+      body.querySelector('.f').classList.add('default');
+      Focus.first(body);
+    }
 
     Playback.fullQueue().then(function (q) {
       body.innerHTML = '';
 
       var cur = Playback.state.engine === 'spotify' ? 0 : Playback.index();
 
-      if (!q.length || !q[cur])
-        return empty(
+      if (!q.length || !q[cur]) {
+        empty(
           body,
           'Your queue is empty',
           'Play an album, playlist or song and it shows up here.',
@@ -1361,6 +1366,9 @@
           }
         );
 
+        return land();
+      }
+
       body.appendChild(h('h2', 'sub-h', 'Now playing'));
 
       UI.trackList(body, [q[cur]], {
@@ -1369,7 +1377,18 @@
         }
       });
 
-      var rest = q.slice(cur + 1);
+      var more = Autoplay.songs(),
+        rest = more.length ? [] : q.slice(cur + 1);
+
+      if (more.length) {
+        body.appendChild(h('h2', 'sub-h', 'Autoplay · similar songs'));
+
+        UI.trackList(body, more, {
+          onPick: function (i) {
+            Autoplay.play(i);
+          }
+        });
+      }
 
       if (rest.length) {
         var left = !Ext.tweakOn('queuetime')
@@ -1391,7 +1410,7 @@
                 : '') +
               ' · ' +
               rest.length +
-              ' songs' +
+              (rest.length === 1 ? ' song' : ' songs') +
               (left ? ' · ' + UI.fmt(left) + ' left in the queue' : '')
           )
         );
@@ -1430,7 +1449,7 @@
       }
 
       UI.lazy(body);
-      Focus.first(root);
+      land();
     });
   });
 })();
