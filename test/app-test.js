@@ -3067,6 +3067,88 @@ const FAKE_SDK = `(function () {
     await ctx.close();
   });
 
+  await test('the update reminder comes back every 3 days until you update', async () => {
+    const day = 24 * 3600 * 1000;
+    const update = { version: '99.0.0', t: Date.now() };
+
+    const open = async (told) => {
+      const seed = Object.assign({}, FREE_PROFILE, { 'g:update': update });
+
+      if (told) seed['g:updateTold'] = told;
+
+      const { ctx, page } = await newPage(browser, { seed });
+
+      await page.waitForFunction(() => window.UI && UI.current());
+      return { ctx, page };
+    };
+
+    const title = (page) =>
+      page.evaluate(() => {
+        const d = document.querySelector('.dialog-layer .dialog h2');
+
+        return d ? d.textContent : '';
+      });
+
+    // told two days ago, then the app stays open and comes back a day later
+    const { ctx, page } = await open({ version: '99.0.0', t: Date.now() - 2 * day });
+
+    await sleep(9000);
+    eq(await title(page), '', 'not yet');
+
+    const back = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+
+    await page.evaluate((t) => {
+      Store.gset('updateTold', { version: '99.0.0', t });
+      UI.dialog('Busy', '', [{ label: 'OK', back: true }]);
+    }, Date.now() - 3 * day);
+
+    await back();
+    await sleep(9000);
+    eq(await title(page), 'Busy', 'waits for the open box');
+
+    const press = () =>
+      page.evaluate(() => document.querySelector('.dialog-layer .dbtns .pill').click());
+
+    await press();
+    await until(async () => (await title(page)) === 'Update TuneDeck', 'shown once that closes');
+
+    await press();
+    eq(await title(page), 'Update TuneDeck', 'a stray press does not close it');
+
+    await sleep(900);
+    await press();
+    eq(await title(page), '', 'OK does');
+
+    const age = await page.evaluate(() => Date.now() - Store.gget('updateTold', null).t);
+
+    ok(age < 5000, 'the three days start over');
+    await ctx.close();
+  });
+
+  await test('the update reminder shows for a newer version, and never when up to date', async () => {
+    const start = async (version, told) => {
+      const { ctx, page } = await newPage(browser, {
+        seed: Object.assign({}, FREE_PROFILE, {
+          'g:update': { version, t: Date.now() },
+          'g:updateTold': { version: told, t: Date.now() }
+        })
+      });
+
+      await page.waitForFunction(() => window.UI && UI.current());
+      await sleep(10000);
+
+      const shown = await page.evaluate(() => /is out/.test(document.body.textContent));
+
+      await ctx.close();
+      return shown;
+    };
+
+    const shown = await Promise.all([start('99.1.0', '99.0.0'), start('0.0.1', '0.0.0')]);
+
+    eq(shown[0], true, 'a newer one does not wait three days');
+    eq(shown[1], false, 'nothing to say when up to date');
+  });
+
   await browser.close();
   bridge.kill();
   console.log(failed ? failed + ' of ' + count + ' FAILED' : 'all ' + count + ' passed');

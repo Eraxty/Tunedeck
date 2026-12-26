@@ -1,5 +1,7 @@
 var Updates = (function () {
-  var DAY = 24 * 3600 * 1000;
+  var DAY = 24 * 3600 * 1000,
+    REMIND = 3 * DAY,
+    waiting = 0;
 
   function parts(v) {
     return String(v || '')
@@ -62,22 +64,53 @@ var Updates = (function () {
         ' is out. You have ' +
         CFG.version +
         '.</p><p class="dim">Please update it from the Homebrew Channel: open Homebrew Channel, choose TuneDeck and press Update.</p>',
-      [{ label: 'OK', back: true }]
+      [{ label: 'OK', back: true }],
+      {
+        hold: 800,
+        onClose: function () {
+          Store.gset('updateTold', { version: v, t: Date.now() });
+        }
+      }
     );
   }
 
-  function start() {
-    setTimeout(function () {
-      check(false).then(function (v) {
-        var told = Store.gget('updateTold', null);
+  function due(v) {
+    var told = Store.gget('updateTold', null);
 
-        if (!v) return;
-        if (told && told.version === v && Date.now() - told.t < DAY) return;
+    return !told || told.version !== v || Date.now() - told.t >= REMIND;
+  }
 
-        Store.gset('updateTold', { version: v, t: Date.now() });
-        tell(v);
-      });
+  // never on top of another box or the full player
+  function remind() {
+    var v = available();
+
+    clearTimeout(waiting);
+    if (!v || !due(v) || document.hidden) return;
+
+    if (Focus.inLayer()) {
+      waiting = setTimeout(remind, 1000);
+      return;
+    }
+
+    tell(v);
+  }
+
+  function look() {
+    clearTimeout(waiting);
+
+    waiting = setTimeout(function () {
+      check(false).then(remind);
     }, 8000);
+  }
+
+  // the tv can keep the app open for days, so look again whenever it comes back
+  function start() {
+    look();
+
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) clearTimeout(waiting);
+      else look();
+    });
   }
 
   return { start: start, check: check, available: available, newer: newer };
