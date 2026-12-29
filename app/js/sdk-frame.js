@@ -243,6 +243,102 @@
     });
   }
 
+  // the position spotify reports is off by a different amount for every song, the audio isn't.
+  // its clock moves in steps and is exact at each one, so the furthest reading is the right one
+  var sounding = null,
+    lastSent = null;
+
+  function clockWanted() {
+    try {
+      return !!parent.tunedeckClock;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function readClock() {
+    if (!clockWanted() || !sounding || sounding.paused) return setTimeout(readClock, 500);
+
+    var el = sounding,
+      best = null,
+      last = null,
+      steps = 0,
+      end = Date.now() + 600;
+
+    function look() {
+      var now = Date.now(),
+        at = el.currentTime * 1000,
+        ahead = at - now;
+
+      // jumped to another part or another song
+      if (best !== null && Math.abs(ahead - best) > 1000) {
+        best = null;
+        steps = 0;
+        end = now + 600;
+      }
+
+      if (at !== last) {
+        if (last !== null) steps++;
+        last = at;
+        best = best === null ? ahead : Math.max(best, ahead);
+      }
+
+      if (now < end) return setTimeout(look, 10);
+
+      var steady = lastSent !== null && best !== null && Math.abs(best - lastSent) < 40;
+
+      if (steps > 1 && !el.paused) {
+        lastSent = best;
+
+        try {
+          parent.postMessage({ tunedeck: 'clock', ahead: best }, '*');
+        } catch (e) {}
+      }
+
+      setTimeout(readClock, steady ? 2000 : 0);
+    }
+
+    look();
+  }
+
+  var startPlaying = window.HTMLMediaElement && HTMLMediaElement.prototype.play;
+
+  if (startPlaying) {
+    var quiet = false,
+      silenced = [];
+
+    HTMLMediaElement.prototype.play = function () {
+      sounding = this;
+      if (quiet) silence(this);
+
+      return startPlaying.apply(this, arguments);
+    };
+
+    function silence(el) {
+      if (silenced.indexOf(el) < 0) silenced.push(el);
+      el.muted = true;
+    }
+
+    try {
+      parent.tunedeckQuiet = function (on) {
+        quiet = on;
+
+        if (on) {
+          if (sounding) silence(sounding);
+          return;
+        }
+
+        silenced.forEach(function (el) {
+          el.muted = false;
+        });
+
+        silenced = [];
+      };
+    } catch (e) {}
+
+    readClock();
+  }
+
   ['warn', 'error'].forEach(function (level) {
     var original = console[level];
 

@@ -49,7 +49,7 @@ and I love OSS
 ### Playbacks
 
 - Your TV will appear as TuneDeck TV in Spotify Connect, so you can control it even from your phone
-- Queue page where you can jump to any track
+- Queue page where you can jump to any track, move songs up or take them out
 - Add a song, or a whole playlist or album, to the queue or to one of your playlists
 - Shuffle and repeat as it works in Spotify
 - Autoplay: similar songs keep playing when the queue runs out. You can turn it off in Settings

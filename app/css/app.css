@@ -718,6 +718,9 @@ h3 {
 .play-badge .ic {
   margin-left: 3px;
 }
+.play-badge.playing .ic {
+  margin-left: 0;
+}
 .card.focus .play-badge,
 .top-result.focus .play-badge {
   opacity: 1;
@@ -2960,110 +2963,6 @@ body.tinted {
   -webkit-transform-origin: 0 100%;
   transform-origin: 0 100%;
   background: linear-gradient(to top, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.95) 0, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.6) 20%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0.2) 60%, rgba(var(--bc, var(--beat-rgb, var(--spice-rgb-button))), 0) 100%);
-}
-.bt.hiA {
-  -webkit-animation: beatHiA 0.32s ease-out;
-  animation: beatHiA 0.32s ease-out;
-}
-.bt.hiB {
-  -webkit-animation: beatHiB 0.32s ease-out;
-  animation: beatHiB 0.32s ease-out;
-}
-.bt.loA {
-  -webkit-animation: beatLoA 0.32s ease-out;
-  animation: beatLoA 0.32s ease-out;
-}
-.bt.loB {
-  -webkit-animation: beatLoB 0.32s ease-out;
-  animation: beatLoB 0.32s ease-out;
-}
-@-webkit-keyframes beatHiA {
-  0% {
-    opacity: 0;
-  }
-  8% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-@keyframes beatHiA {
-  0% {
-    opacity: 0;
-  }
-  8% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-@-webkit-keyframes beatHiB {
-  0% {
-    opacity: 0;
-  }
-  8% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-@keyframes beatHiB {
-  0% {
-    opacity: 0;
-  }
-  8% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-@-webkit-keyframes beatLoA {
-  0% {
-    opacity: 0;
-  }
-  8% {
-    opacity: 0.6;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-@keyframes beatLoA {
-  0% {
-    opacity: 0;
-  }
-  8% {
-    opacity: 0.6;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-@-webkit-keyframes beatLoB {
-  0% {
-    opacity: 0;
-  }
-  8% {
-    opacity: 0.6;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-@keyframes beatLoB {
-  0% {
-    opacity: 0;
-  }
-  8% {
-    opacity: 0.6;
-  }
-  100% {
-    opacity: 0;
-  }
 }
 .ch-tip {
   position: fixed;

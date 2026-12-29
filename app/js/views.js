@@ -528,11 +528,16 @@
             '</div>'
         );
 
-        tb.onclick = function () {
-          remember(best);
-          if (best.kind) UI.open(best);
-          else playRadio(best, r.tracks, 0, 'Search: ' + v);
-        };
+        if (best.kind)
+          tb.onclick = function () {
+            remember(best);
+            UI.open(best);
+          };
+        else
+          UI.songBtn(tb, best, function () {
+            remember(best);
+            playRadio(best, r.tracks, 0, 'Search: ' + v);
+          });
 
         var lw = h('div', 'lead-left', '<h2>Top result</h2>');
 
@@ -1391,43 +1396,53 @@
       }
 
       if (rest.length) {
-        var left = !Ext.tweakOn('queuetime')
-          ? 0
-          : rest.reduce(
-              function (n, t) {
-                return n + (t.duration || 0);
-              },
-              Math.max(0, Playback.duration() - Playback.position())
-            );
-
-        body.appendChild(
-          h(
-            'h2',
-            'sub-h',
-            'Next up' +
-              (Playback.context() && Playback.context().name
-                ? ' from ' + esc(Playback.context().name)
-                : '') +
-              ' · ' +
-              rest.length +
-              (rest.length === 1 ? ' song' : ' songs') +
-              (left ? ' · ' + UI.fmt(left) + ' left in the queue' : '')
-          )
-        );
-
-        var commit = 0,
+        var title = h('h2', 'sub-h'),
+          commit = 0,
           tl;
+
+        body.appendChild(title);
+
+        function paintTitle() {
+          var left = !Ext.tweakOn('queuetime')
+            ? 0
+            : rest.reduce(
+                function (n, t) {
+                  return n + (t.duration || 0);
+                },
+                Math.max(0, Playback.duration() - Playback.position())
+              );
+
+          title.textContent =
+            'Next up' +
+            (Playback.context() && Playback.context().name
+              ? ' from ' + Playback.context().name
+              : '') +
+            ' · ' +
+            rest.length +
+            (rest.length === 1 ? ' song' : ' songs') +
+            (left ? ' · ' + UI.fmt(left) + ' left in the queue' : '');
+        }
+
+        function all() {
+          return q.slice(0, cur + 1).concat(rest);
+        }
 
         function sendOrder() {
           clearTimeout(commit);
           commit = 0;
-          Playback.setQueue(q.slice(0, cur + 1).concat(rest));
+          UI.queueShown(cur ? all() : [Playback.state.track].concat(rest));
+          Playback.setQueue(all());
         }
+
+        paintTitle();
 
         tl = UI.trackList(body, rest, {
           onPick: function (i) {
-            Playback.jump(cur + 1 + i, q);
-            UI.toast('Playing ' + rest[i].name);
+            var t = rest[i];
+
+            if (commit) sendOrder();
+            Playback.jump(cur + 1 + i, all());
+            UI.toast('Playing ' + t.name);
           },
           // one press moves a song up one place, and the remote stays on that song
           onUp: function (i) {
@@ -1440,6 +1455,19 @@
 
             // wait until the presses stop, so a few moves cost one change
             commit = setTimeout(sendOrder, 1200);
+          },
+          onRemove: function (i) {
+            var t = rest[i],
+              row = tl.takeOut(i);
+
+            sendOrder();
+            Party.tookOut(t);
+            UI.toast('Removed ' + t.name);
+
+            if (!rest.length) return UI.refresh();
+
+            paintTitle();
+            Focus.set(row.querySelector('.out-btn'));
           }
         });
 

@@ -32,7 +32,14 @@ var Playback = (function () {
     state.track = t;
 
     if (changed) {
-      if (t && isSp()) forget(t.uri);
+      sp.clock = null;
+
+      if (t && isSp()) {
+        notComing([t]);
+        forget(t.uri);
+        keepOrder(t);
+      }
+
       emit('track', t);
       if (t) emit('played', { track: t, context: context });
       if (isSp()) rememberSp();
@@ -57,6 +64,7 @@ var Playback = (function () {
 
   function rememberSp() {
     if (!state.track) return;
+    if (hold) return Store.set('spQueue', [state.track].concat(hold.order).slice(0, 60));
 
     var list = Store.get('spQueue', []) || [];
 
@@ -82,7 +90,9 @@ var Playback = (function () {
     dur: 0,
     next: [],
     prev: [],
-    ctx: null
+    ctx: null,
+    // how far the audio is ahead of Date.now()
+    clock: null
   };
 
   function spTrack(t) {
@@ -219,6 +229,7 @@ var Playback = (function () {
 
     if (e.data.tunedeck === 'frame') Log.add('frame', e.data.line);
     else if (e.data.tunedeck === 'volume') frameVolume();
+    else if (e.data.tunedeck === 'clock') setClock(e.data.ahead);
   });
 
   function switchFrame(key) {
@@ -465,22 +476,33 @@ var Playback = (function () {
     spApply(s);
   }
 
+  // a busy tv hears from spotify late, and the song has moved on by then
+  function ageOf(s) {
+    var age = s.timestamp ? Date.now() - s.timestamp : 0;
+
+    return age > 0 && age < 1000 ? age : 0;
+  }
+
   function spApply(s) {
     pending = null;
     state.engine = 'spotify';
     sp.pos = s.position;
-    sp.at = Date.now();
+    sp.at = Date.now() - ageOf(s);
     sp.dur = s.duration;
     sp.ctx = s.context && s.context.uri;
     sp.next = (s.track_window.next_tracks || []).map(spTrack);
     sp.prev = (s.track_window.previous_tracks || []).map(spTrack);
+    if (s.paused || state.paused) sp.clock = null;
     state.paused = s.paused;
     state.buffering = !!s.loading;
     state.shuffle = s.shuffle;
     state.repeat = ['off', 'all', 'track'][s.repeat_mode] || 'off';
     setTrack(spTrack(s.track_window.current_track));
+    arrived(sp.next);
+    if (quietFor && alike(state.track, quietFor)) hush(null);
     emit('state', state);
     emit('queue');
+    watchEnd();
   }
 
   function spDev(path) {
@@ -489,6 +511,8 @@ var Playback = (function () {
 
   function spPlay(body, quiet, retried) {
     endHop();
+    hush(null);
+    letGo();
     clearTimeout(endTimer);
     endsAt = 0;
     nextAt = 0;
@@ -541,26 +565,56 @@ var Playback = (function () {
     hop = null;
   }
 
+  var quietFor = null,
+    quietTimer = 0;
+
+  // no sound until this song is on, so nothing is heard of the ones it passes
+  function hush(t) {
+    var was = quietFor;
+
+    clearTimeout(quietTimer);
+    quietFor = t || null;
+    if (t) quietTimer = setTimeout(hush, 8000, null);
+    if (!was === !t) return;
+
+    if (ownFrame && window.tunedeckQuiet) window.tunedeckQuiet(!!t);
+    else if (sp.player) sp.player.setVolume(t ? 0.0001 : Math.max(0.0001, baseVol));
+  }
+
   function step() {
     clearTimeout(hop.timer);
     if (hop.left-- <= 0) return hop.giveUp();
 
+    hop.taken++;
     hop.timer = setTimeout(hop.giveUp, 4000);
     sp.player.nextTrack();
   }
 
-  function hopTo(i, list) {
-    endHop();
+  function hopTo(i, list, instead) {
+    function giveUp() {
+      Log.add('queue skip', 'never reached the song');
+      spPlay(instead || urisFrom(i, list));
+      hush(list[i]);
+    }
+
+    hush(list[i]);
+
+    // one skip is still on its way
+    if (hop) {
+      hop.to = list[i];
+      hop.left = i - hop.taken;
+      hop.giveUp = giveUp;
+      if (hop.left < 0) giveUp();
+      return;
+    }
 
     hop = {
       to: list[i],
       at: state.track.uri,
       left: i,
+      taken: 0,
       timer: 0,
-      giveUp: function () {
-        Log.add('queue skip', 'never reached the song');
-        spPlay(urisFrom(i, list));
-      }
+      giveUp: giveUp
     };
 
     step();
@@ -605,10 +659,517 @@ var Playback = (function () {
     };
   }
 
+  // spotify can't reorder its queue or take songs out, and sending it a new list reloads the
+  // song that is on. so the order you made is kept here, and spotify gets the right song next
+  //   order: what should play after this song
+  //   real: what spotify would play
+  var hold = null,
+    seenQueue = null,
+    // added songs that spotify's player doesn't have yet, it takes a few seconds
+    coming = [],
+    ARRIVE = 8000,
+    skipping = false,
+    SETTLE = 1500,
+    // how many songs spotify tells us about
+    SHOWN = 20,
+    // how early the switch starts when spotify would play something else
+    EARLY = 500;
+
+  function alike(a, b) {
+    if (!a || !b) return false;
+    if (a.uri === b.uri) return true;
+    return a.name === b.name && (a.artist_names || [])[0] === (b.artist_names || [])[0];
+  }
+
+  function placeOf(t, list) {
+    for (var i = 0; i < list.length; i++) {
+      if (alike(list[i], t)) return i;
+    }
+
+    return -1;
+  }
+
+  function letGo() {
+    if (!hold) return;
+
+    clearTimeout(hold.settling);
+    clearTimeout(hold.ending);
+    hold = null;
+  }
+
+  function holdOrder(order) {
+    if (!hold) {
+      var fresh = seenQueue && alike(seenQueue.track, state.track);
+
+      hold = {
+        order: [],
+        real: fresh ? seenQueue.list.slice() : withComing(sp.next),
+        whole: fresh,
+        look: !fresh,
+        tries: 0,
+        back: null,
+        passing: false,
+        job: null,
+        settling: 0,
+        ending: 0
+      };
+    }
+
+    hold.order = order;
+    rememberSp();
+    emit('queue');
+    settleSoon(SETTLE);
+  }
+
+  function settleSoon(ms) {
+    if (!hold) return;
+
+    clearTimeout(hold.settling);
+    hold.settling = setTimeout(settle, ms);
+  }
+
+  function isComing(t) {
+    coming = coming.filter(function (c) {
+      return c.by > Date.now();
+    });
+
+    return coming.some(function (c) {
+      return alike(c.t, t);
+    });
+  }
+
+  function notComing(list) {
+    coming = coming.filter(function (c) {
+      return placeOf(c.t, list) < 0;
+    });
+  }
+
+  // what spotify has next when only the first few added songs got there
+  function withFirst(count) {
+    var real = hold.real.slice();
+
+    coming.slice(count).forEach(function (c) {
+      var at = real.indexOf(c.t);
+
+      if (at >= 0) real.splice(at, 1);
+    });
+
+    return real;
+  }
+
+  // the same song can be next in the playlist too, so compare more than the song itself
+  function arrived(next) {
+    if (!hold) return notComing(next.slice(0, addedFirst(next)));
+
+    var seen = next.slice(0, addedFirst(hold.real) + 2);
+
+    for (var n = 0; n <= coming.length; n++) {
+      var real = withFirst(n);
+
+      var fits = seen.every(function (t, i) {
+        return i >= real.length || alike(t, real[i]);
+      });
+
+      if (fits) {
+        coming = coming.slice(n);
+        return;
+      }
+    }
+  }
+
+  function withComing(list) {
+    arrived(list);
+    list = list.slice();
+
+    coming.forEach(function (c) {
+      if (isComing(c.t)) list.splice(addedFirst(list), 0, c.t);
+    });
+
+    return list;
+  }
+
+  // the player only shows its next two songs, the web api shows more
+  function lookFurther() {
+    if (!coming.length) return Promise.resolve();
+
+    return SpotifyApi.get('/me/player/queue').then(
+      function (j) {
+        var list = ((j && j.queue) || [])
+          .map(function (t) {
+            return Cat.track(t);
+          })
+          .filter(Boolean);
+
+        arrived(list);
+      },
+      function () {}
+    );
+  }
+
+  function whenHere(t) {
+    var end = Date.now() + 5000,
+      looks = 0;
+
+    return new Promise(function (done) {
+      function look() {
+        if (!isComing(t) || Date.now() > end) return done();
+        if (looks++ % 10 === 0 && addedFirst(sp.next) > 1) lookFurther();
+
+        setTimeout(look, 100);
+      }
+
+      look();
+    });
+  }
+
+  function loading(on) {
+    state.buffering = on;
+    emit('state', state);
+  }
+
+  // songs added by hand play first, and they can only be skipped
+  function addedFirst(list) {
+    var left = added(),
+      n = 0;
+
+    while (n < list.length && left.indexOf(list[n].uri) >= 0) {
+      left.splice(left.indexOf(list[n].uri), 1);
+      n++;
+    }
+
+    return n;
+  }
+
+  // how many of spotify's songs are in the way of the one we want, or -1 if we still need them
+  function inTheWay() {
+    var real = hold.real,
+      byHand = addedFirst(real);
+
+    for (var i = 0; i < real.length; i++) {
+      if (alike(real[i], hold.order[0])) return i;
+
+      var needed = placeOf(real[i], hold.order) >= 0,
+        again = placeOf(real[i], real.slice(i + 1)) >= 0;
+
+      if (needed && !again && i >= byHand) return -1;
+    }
+
+    return -1;
+  }
+
+  // starts the same playlist further down
+  function fromHere(t) {
+    var uri = sp.ctx || (context && context.uri),
+      at = lastUris ? lastUris.indexOf(t.uri) : -1;
+
+    if (state.shuffle) return null;
+    if (at >= 0) return { uris: lastUris, offset: { position: at } };
+
+    if (uri && /^spotify:(album|playlist):|:collection$/.test(uri))
+      return { context_uri: uri, offset: { uri: t.uri } };
+
+    return null;
+  }
+
+  // a few songs can be skipped one by one, more than that takes a jump
+  function fewInTheWay(n) {
+    return n >= 0 && n <= addedFirst(hold.real) + 2;
+  }
+
+  function canReach(n) {
+    return n >= 0 && (fewInTheWay(n) || !!fromHere(hold.order[0]));
+  }
+
+  // how far down the songs we knew about are now
+  function shifted(old, real) {
+    for (var by = 0; by < 6; by++) {
+      var fits = old.every(function (t, i) {
+        if (i + by >= real.length) return real.length >= SHOWN;
+        return alike(t, real[i + by]);
+      });
+
+      if (fits) return by;
+    }
+
+    return -1;
+  }
+
+  function askSpotify(h) {
+    return SpotifyApi.get('/me/player/queue').then(
+      function (j) {
+        var on = j && j.currently_playing ? Cat.track(j.currently_playing) : null;
+
+        if (hold !== h) return;
+
+        // spotify can take a moment to notice the new song
+        if (!alike(on, state.track)) {
+          if (h.tries++ < 2) settleSoon(2000);
+          return;
+        }
+
+        var real = ((j && j.queue) || [])
+          .map(function (t) {
+            return Cat.track(t);
+          })
+          .filter(Boolean);
+
+        // or to take it off the list
+        if (alike(real[0], state.track) && !alike(h.real[0], state.track) && h.tries++ < 2) {
+          settleSoon(1500);
+          return;
+        }
+
+        real = withComing(real);
+
+        // spotify only shows so many songs, so more of the playlist turns up as it plays,
+        // and songs added from a phone turn up in front
+        var front = h.whole ? shifted(h.real, real) : -1;
+
+        if (front >= 0)
+          h.order = real.slice(0, front).concat(h.order, real.slice(front + h.real.length));
+
+        // added songs push the last ones out of view, but we have seen those
+        if (front >= 0 && real.length >= SHOWN)
+          real = real.concat(h.real.slice(Math.max(0, real.length - front)));
+
+        h.real = real;
+        h.whole = true;
+        h.look = false;
+        rememberSp();
+        emit('queue');
+      },
+      function (e) {
+        Log.add('queue look', e.message);
+      }
+    );
+  }
+
+  function toSpotify(t) {
+    return SpotifyApi.call('POST', spDev('/me/player/queue?uri=' + encodeURIComponent(t.uri))).then(
+      function () {
+        var at = addedFirst(hold ? hold.real : sp.next);
+
+        if (hold) hold.real.splice(at, 0, t);
+        if (at > 1) setTimeout(lookFurther, 3000);
+        coming.push({ t: t, by: Date.now() + ARRIVE });
+        seenQueue = null;
+        added(added().concat(t.uri));
+      }
+    );
+  }
+
+  function whenFree(h) {
+    if (!h.job) return Promise.resolve();
+
+    return h.job.then(function () {
+      return whenFree(h);
+    });
+  }
+
+  function addHeld(h, t) {
+    return whenFree(h).then(function () {
+      if (hold !== h) return toSpotify(t);
+
+      var adding = toSpotify(t).then(function () {
+        if (hold !== h) return;
+
+        h.order.splice(addedFirst(h.order), 0, t);
+        settleSoon(SETTLE);
+      });
+
+      function free() {
+        h.job = null;
+      }
+
+      h.job = adding.then(free, free);
+      return adding;
+    });
+  }
+
+  // makes sure the song we want is the next one spotify has
+  function settle() {
+    var h = hold;
+
+    if (!h) return Promise.resolve();
+
+    clearTimeout(h.settling);
+    if (h.job) return h.job.then(settle);
+
+    // not while it is passing songs
+    if (hop) {
+      settleSoon(500);
+      return Promise.resolve();
+    }
+
+    h.job = (h.look ? askSpotify(h) : Promise.resolve())
+      .then(function () {
+        var want = h.order[0];
+
+        if (hold !== h || !want || alike(h.real[0], want)) return;
+
+        // what is in front of it is not wanted now, so skip to it when this song ends
+        if (canReach(inTheWay())) return;
+
+        return toSpotify(want);
+      })
+      .catch(function (e) {
+        Log.add('queue order', e.message);
+      })
+      .then(function () {
+        h.job = null;
+        if (hold === h) watchEnd();
+      });
+
+    return h.job;
+  }
+
+  // a new song is on, so move both lists along
+  function keepOrder(t) {
+    var h = hold;
+
+    if (!h) return;
+
+    clearTimeout(h.ending);
+
+    var real = placeOf(t, h.real),
+      at = placeOf(t, h.order),
+      wrong = false;
+
+    if (real >= 0) {
+      // the ones still on their way come after this song
+      var passed = h.real.splice(0, real + 1).slice(0, -1).filter(isComing);
+
+      h.real = passed.concat(h.real);
+    }
+
+    // it only plays until the wanted song is there
+    if (at > 0 && (skipping || h.passing || isComing(h.order[0]))) {
+      hush(h.order[0]);
+      wrong = true;
+    } else if (at >= 0) h.order.splice(at, 1);
+    else if (h.back) {
+      h.order.unshift(h.back);
+      h.whole = false;
+    } else if (real < 0) return letGo();
+    else wrong = true;
+
+    if (wrong) setTimeout(skipOn, 0);
+
+    var same =
+      h.whole &&
+      h.real.length === h.order.length &&
+      h.real.every(function (x, i) {
+        return alike(x, h.order[i]);
+      });
+
+    // spotify has the same list again, so it can carry on by itself
+    if (same && !wrong && !coming.length) return letGo();
+
+    h.back = null;
+    h.passing = false;
+    h.look = true;
+    h.tries = 0;
+    settleSoon(300);
+  }
+
+  // on to the next song in our order
+  function skipOn() {
+    if (!hold || skipping) return;
+    if (!hold.order.length) return finish();
+
+    var h = hold,
+      from = state.track,
+      want = h.order[0],
+      ready = canReach(inTheWay()),
+      wait = !ready || isComing(want);
+
+    skipping = true;
+    if (wait) loading(true);
+
+    (ready ? Promise.resolve() : settle())
+      .then(function () {
+        return whenHere(want);
+      })
+      .then(function () {
+        skipping = false;
+        if (wait) loading(false);
+        if (hold !== h || !sp.player || !h.order.length) return;
+
+        // it got there by itself
+        if (alike(state.track, want) && !alike(from, want)) return;
+        if (!alike(h.order[0], want)) return skipOn();
+
+        skipTo(h);
+      });
+  }
+
+  function skipTo(h) {
+    var n = inTheWay(),
+      want = h.order[0],
+      rest = urisFrom(0, h.order);
+
+    clearTimeout(h.ending);
+
+    // straight to it when only the playlist's own songs are in the way
+    var direct = n > 0 && !addedFirst(h.real) && fromHere(want);
+
+    if (fewInTheWay(n) && !direct) return hopTo(n + 1, [state.track].concat(h.real), rest);
+    if (!canReach(n)) return spPlay(rest);
+
+    spPlay(fromHere(want), true).catch(function () {
+      spPlay(rest);
+    });
+
+    // only the place in the playlist changes, songs added by hand still wait after it
+    h.real = [want].concat(h.real.slice(0, addedFirst(h.real)), h.real.slice(n + 1));
+    hold = h;
+  }
+
+  // our order is done but spotify still has songs we took out or already played
+  function finish() {
+    if (done() || !sp.player) return;
+
+    sp.player.pause();
+    seek(0);
+  }
+
+  function watchEnd() {
+    var h = hold;
+
+    if (!h) return;
+
+    clearTimeout(h.ending);
+    if (state.paused || state.repeat === 'track') return;
+    if (h.order.length ? alike(h.real[0], h.order[0]) : !h.real.length && !sp.next.length) return;
+
+    h.ending = setTimeout(
+      function () {
+        if (hold !== h || state.paused) return;
+        if (duration() - position() > EARLY + 300) return watchEnd();
+        if (!h.order.length) return skipOn();
+
+        // spotify moves on by itself, then it goes from there to the right one
+        h.passing = true;
+        hush(h.order[0]);
+      },
+      Math.max(0, duration() - position() - EARLY)
+    );
+  }
+
   function spJump(i, list, cold) {
     var t = list[i];
 
     if (!t) return;
+
+    if (hold && !cold && i > 0) {
+      var at = placeOf(t, hold.order);
+
+      if (at >= 0) {
+        hold.order = hold.order.slice(at);
+        return skipOn();
+      }
+    }
+
     if (!cold && i > 0 && sp.player && state.track && weAdded(i, list)) return hopTo(i, list);
 
     var uri = sp.ctx || (context && context.uri),
@@ -1059,8 +1620,8 @@ var Playback = (function () {
     };
 
     if (isSp()) {
-      o.spCtx = sp.ctx || (context && context.uri) || null;
-      o.uris = lastUris;
+      o.spCtx = hold ? null : sp.ctx || (context && context.uri) || null;
+      o.uris = hold ? urisFrom(0, [t].concat(hold.order)).uris : lastUris;
     } else {
       var from = Math.max(0, idx - 100);
 
@@ -1143,7 +1704,8 @@ var Playback = (function () {
 
   function isLast() {
     if (pending || !state.track || state.repeat !== 'off') return false;
-    return isSp() ? !sp.next.length : idx >= queue.length - 1;
+    if (isSp()) return hold ? !hold.order.length : !sp.next.length;
+    return idx >= queue.length - 1;
   }
 
   // the queue ran out, let autoplay have it unless the sleep timer just stopped the music
@@ -1151,9 +1713,27 @@ var Playback = (function () {
     return !!more && Date.now() - sleptAt > 5000 && more(false);
   }
 
+  function nextComing() {
+    var t = coming[0].t,
+      from = state.track;
+
+    if (skipping) return;
+    skipping = true;
+    loading(true);
+
+    whenHere(t).then(function () {
+      skipping = false;
+      loading(false);
+      coming = [];
+      if (alike(state.track, from)) doNext();
+    });
+  }
+
   function doNext() {
     if (pending) return startPending(1);
     if (more && isLast() && more(true)) return;
+    if (isSp() && hold) return skipOn();
+    if (isSp() && coming.length && !addedFirst(sp.next)) return nextComing();
 
     if (isSp()) {
       nextAt = isLast() ? Date.now() : 0;
@@ -1226,10 +1806,8 @@ var Playback = (function () {
     }, 1000);
   }
 
-  // spotify has no way to reorder its queue, so a new order is sent as a fresh list
-  var pendingQueue = null;
-
-  function setQueue(list, force) {
+  // takes the whole list, with the song that is on in it
+  function setQueue(list) {
     if (!list || !list.length) return;
 
     if (!isSp()) {
@@ -1242,37 +1820,17 @@ var Playback = (function () {
       return;
     }
 
-    // starting a list makes spotify play, so a paused queue waits for the next press
-    if (state.paused && !force) {
-      pendingQueue = list.slice();
-      return;
-    }
+    if (!state.track) return;
 
-    pendingQueue = null;
+    var order = list.slice(placeOf(state.track, list) + 1);
 
-    var at = 0;
+    if (!pending) return holdOrder(order);
 
-    for (var k = 0; k < list.length; k++) {
-      if (state.track && list[k].uri === state.track.uri) at = k;
-    }
-
-    spPlay({
-      uris: list.slice(at, at + 100).map(function (t) {
-        return t.uri;
-      }),
-      offset: { position: 0 },
-      position_ms: Math.round(position())
-    });
-  }
-
-  function takePending() {
-    if (!pendingQueue) return false;
-
-    var list = pendingQueue;
-
-    pendingQueue = null;
-    setQueue(list, true);
-    return true;
+    // nothing has started since the app opened, so it simply starts with this
+    pending.spCtx = null;
+    pending.uris = urisFrom(0, [state.track].concat(order)).uris;
+    Store.set('spQueue', [state.track].concat(order).slice(0, 60));
+    emit('queue');
   }
 
   function skipUnder(ms) {
@@ -1555,6 +2113,28 @@ var Playback = (function () {
       : au().currentTime * 1000;
   }
 
+  // how far the audio usually is ahead of what spotify says
+  var USUAL = 190;
+
+  // where the sound is, exact when our own player frame reports its clock
+  function heard() {
+    if (!isSp() || state.paused || pending) return position();
+
+    var at = sp.clock === null ? NaN : sp.clock + Date.now();
+
+    if (Math.abs(at - position()) < 1500) return at;
+    return position() + USUAL;
+  }
+
+  function setClock(ahead) {
+    if (!isSp() || state.paused || hop) return;
+
+    var was = heard();
+
+    sp.clock = ahead;
+    if (Math.abs(heard() - was) > 20) emit('clock');
+  }
+
   function duration() {
     if (pending) return pending.track.duration || 0;
     if (isSp()) return sp.dur;
@@ -1577,7 +2157,9 @@ var Playback = (function () {
     else if (isSp()) {
       sp.pos = ms;
       sp.at = Date.now();
+      sp.clock = null;
       if (sp.player) sp.player.seek(Math.round(ms));
+      watchEnd();
     } else {
       endCrossfade();
       au().currentTime = ms / 1000;
@@ -1598,20 +2180,31 @@ var Playback = (function () {
     return !!state.track && sameContext(ctx, isSp() ? sp.ctx : null, context);
   }
 
+  // spotify can play your country's copy of a song, which has another id
+  function isTrack(t) {
+    var on = state.track;
+
+    if (!t || !on) return false;
+    if (t.uri === on.uri) return true;
+    if (!isSp() || !t.src || t.src.source !== 'spotify') return false;
+
+    return (
+      t.name === on.name &&
+      (t.artist_names || [])[0] === (on.artist_names || [])[0] &&
+      Math.abs(t.duration - on.duration) < 2000
+    );
+  }
+
   function enqueue(t) {
     if (!t || !t.src) return Promise.resolve(false);
 
     if (t.src.source === 'spotify') {
       return spInit()
         .then(function () {
-          return SpotifyApi.call(
-            'POST',
-            spDev('/me/player/queue?uri=' + encodeURIComponent(t.uri))
-          );
+          return hold ? addHeld(hold, t) : toSpotify(t);
         })
         .then(
           function () {
-            added(added().concat(t.uri));
             emit('queue');
             return true;
           },
@@ -1664,11 +2257,17 @@ var Playback = (function () {
     play: play,
     sameContext: sameContext,
     isContext: isContext,
+    isTrack: isTrack,
     playContext: playContext,
     state: state,
     seek: seek,
     duration: duration,
     position: position,
+    heard: heard,
+    // the clock is only read while something needs it
+    listen: function (on) {
+      window.tunedeckClock = !!on;
+    },
     episodePos: episodePos,
     initSpotify: spInit,
     sleep: setSleep,
@@ -1682,7 +2281,6 @@ var Playback = (function () {
     toggle: function () {
       if (!state.track) return;
       if (pending) return startPending(0);
-      if (state.paused && takePending()) return;
 
       if (isSp()) sp.player && sp.player.togglePlay();
       else if (au().paused) au().play();
@@ -1694,7 +2292,6 @@ var Playback = (function () {
     resume: function () {
       if (!state.track) return;
       if (pending) return startPending(0);
-      if (takePending()) return;
 
       if (isSp()) sp.player && sp.player.resume();
       else au().play();
@@ -1713,7 +2310,10 @@ var Playback = (function () {
 
       if (isSp()) {
         if (position() > 4000) seek(0);
-        else sp.player && sp.player.previousTrack();
+        else if (sp.player) {
+          if (hold) hold.back = state.track;
+          sp.player.previousTrack();
+        }
       } else if (au().currentTime > 4) seek(0);
       else auStep(-1, false);
     },
@@ -1771,6 +2371,7 @@ var Playback = (function () {
       var was = state.shuffle;
 
       state.shuffle = !!v;
+      if (was !== state.shuffle) letGo();
       emit('state', state);
       if (!isSp() && was !== state.shuffle) reorder(state.shuffle);
 
@@ -1782,6 +2383,7 @@ var Playback = (function () {
     setRepeat: function (v) {
       state.repeat = v;
       emit('state', state);
+      watchEnd();
 
       if (isSp() && sp.device)
         SpotifyApi.call(
@@ -1814,11 +2416,15 @@ var Playback = (function () {
     queue: function () {
       if (!isSp()) return queue.slice();
       if (!state.track) return [];
+      if (hold) return [state.track].concat(hold.order);
 
-      return sp.next.length ? [state.track].concat(sp.next) : spRemembered();
+      var next = withComing(sp.next);
+
+      return next.length ? [state.track].concat(next) : spRemembered();
     },
     fullQueue: function () {
       if (!isSp()) return Promise.resolve(queue.slice());
+      if (hold) return Promise.resolve([state.track].concat(hold.order));
 
       return SpotifyApi.get('/me/player/queue').then(function (j) {
         var cur = j && j.currently_playing ? Cat.track(j.currently_playing) : state.track;
@@ -1833,7 +2439,9 @@ var Playback = (function () {
 
         if (list.length < 2) return spRemembered();
 
+        list = [list[0]].concat(withComing(list.slice(1)));
         Store.set('spQueue', list.slice(0, 60));
+        seenQueue = { track: list[0], list: list.slice(1) };
 
         return list;
       }, spRemembered);

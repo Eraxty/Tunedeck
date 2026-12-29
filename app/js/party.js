@@ -405,6 +405,15 @@ var Party = (function () {
     handOver();
   }
 
+  // taken out on the queue page
+  function tookOut(t) {
+    if (!next || !same(next.track, t)) return;
+
+    next = null;
+    push();
+    handOver();
+  }
+
   Playback.on('track', onTrack);
   Playback.on('state', onState);
 
@@ -419,6 +428,7 @@ var Party = (function () {
     limits: LIMITS,
     add: addHere,
     remove: remove,
+    tookOut: tookOut,
     active: function () {
       return on;
     },

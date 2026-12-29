@@ -184,7 +184,8 @@ var UI = (function () {
       '</div>';
 
     markCollection(c, it);
-    c.onclick = onClick;
+    if (it.kind) c.onclick = onClick;
+    else songBtn(c, it, onClick);
     return c;
   }
 
@@ -440,7 +441,7 @@ var UI = (function () {
       b._i = i;
 
       b.onclick = function () {
-        opts.onPick(i);
+        opts.onPick(b._i);
       };
 
       r.appendChild(b);
@@ -455,6 +456,18 @@ var UI = (function () {
         };
 
         r.appendChild(up);
+      }
+
+      if (opts.onRemove) {
+        var out = h('button', 'ico-btn out-btn f', Icon('close', 26));
+
+        out.setAttribute('data-tip', 'Remove');
+
+        out.onclick = function () {
+          opts.onRemove(b._i);
+        };
+
+        r.appendChild(out);
       }
 
       if (t.src && !opts.noLike) {
@@ -535,6 +548,29 @@ var UI = (function () {
       return rows[i - 1];
     };
 
+    // take one song out and move the numbers below it up, without redrawing the rows
+    list.takeOut = function (i) {
+      if (!tracks[i] || !rows[i]) return;
+
+      drop(i);
+      tracks.splice(i, 1);
+      end--;
+
+      for (var k = i; k < end; k++) {
+        rows[k] = rows[k + 1];
+
+        var b = rows[k].firstChild;
+
+        b._i = k;
+        $('.num', b).textContent = k + 1;
+      }
+
+      delete rows[end];
+      pads();
+      if (tracks.length) ensure(Math.min(i, tracks.length - 1));
+      return rows[Math.min(i, tracks.length - 1)] || null;
+    };
+
     list.focusIndex = function (i) {
       i = Math.max(0, Math.min(tracks.length - 1, i));
       ensure(i);
@@ -603,8 +639,33 @@ var UI = (function () {
     b.classList.toggle('playing', on);
   }
 
+  function paintBadge(b) {
+    var on = Playback.isTrack(b._song) && !Playback.state.paused;
+
+    if (b._on === on) return;
+
+    b._on = on;
+    b.innerHTML = Icon(on ? 'pause' : 'play', 28);
+    b.classList.toggle('playing', on);
+  }
+
+  // a card for one song: starts it, or pauses it if it is already on
+  function songBtn(el, t, start) {
+    var badge = $('.play-badge', el);
+
+    badge._song = t;
+    badge.classList.add('c-song-play');
+    paintBadge(badge);
+
+    el.onclick = function () {
+      if (Playback.isTrack(t)) Playback.toggle();
+      else start();
+    };
+  }
+
   function syncPlayBtns() {
     $$('.c-page-play', els.view).forEach(paintPlayBtn);
+    $$('.c-song-play', els.view).forEach(paintBadge);
   }
 
   // the big round button: starts the page's songs, or pauses them if they are already on
@@ -817,8 +878,8 @@ var UI = (function () {
   var firstRun = false,
     qSig = '';
 
-  function queueSig() {
-    return Playback.queue()
+  function queueSig(list) {
+    return (list || Playback.queue())
       .map(function (t) {
         return t.uri;
       })
@@ -826,7 +887,20 @@ var UI = (function () {
       .join();
   }
 
+  // the queue page already shows this list, so it does not have to draw it again
+  function queueShown(list) {
+    qSig = queueSig(list);
+  }
+
   var NOTES = {
+    '0.7.3': [
+      'Beat flash was skipping beats and stopped after you rewind. Both fixed.',
+      'Some songs that had no beat will get one next time you play them.',
+      'Moving a song up the queue used to stop the music. Fixed too.',
+      'Change the queue, press Next and you get the right song now.',
+      'Every song in the queue has an X to take it out.',
+      'Songs on the home page show the pause icon while they play.'
+    ],
     '0.7.2': [
       'Party queue: friends scan a code and add songs from their phones, and the most voted one plays next. It is on the Queue page.',
       'Autoplay: similar songs keep playing when your queue runs out. Settings > Playback turns it off.',
@@ -1541,6 +1615,7 @@ var UI = (function () {
     if (els.player) fillPlayer();
     loadLyrics(t);
     markPlaying();
+    syncPlayBtns();
     syncNpv();
   }
 
@@ -2707,6 +2782,7 @@ var UI = (function () {
     buildTop: buildTop,
     shuffleBtn: shuffleBtn,
     playBtn: playBtn,
+    songBtn: songBtn,
     latestNotes: latestNotes,
     h: h,
     esc: esc,
@@ -2720,6 +2796,7 @@ var UI = (function () {
     shelf: shelf,
     open: open,
     trackList: trackList,
+    queueShown: queueShown,
     pageHeader: pageHeader,
     actionBtn: actionBtn,
     layer: layer,

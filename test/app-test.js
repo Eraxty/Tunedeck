@@ -198,6 +198,7 @@ async function newPage(browser, opts = {}) {
   });
 
   await ctx.addInitScript(PALM_SHIM);
+  await ctx.addInitScript(WATCH_FLASHES);
   if (opts.chromium53) await ctx.addInitScript(CHROMIUM53_IO);
 
   const tokenCalls = [];
@@ -283,6 +284,38 @@ async function newPage(browser, opts = {}) {
   await page.goto(BASE + '/app/index.html');
   return { ctx, page, tokenCalls };
 }
+
+// flashes are handed over early with a start time, so note those and not when it was asked
+const LEAD = -30;
+const WATCH_FLASHES = `
+  (function () {
+    var real = Element.prototype.animate, runs = [];
+
+    Element.prototype.animate = function (frames) {
+      var run = real.apply(this, arguments);
+
+      if (/\\bbt\\b/.test(this.className)) runs.push({ run: run, frames: frames, asked: performance.now() });
+      return run;
+    };
+
+    // one entry a beat, without the ones taken back
+    window.flashes = function (since) {
+      var out = [], now = performance.now();
+
+      runs.forEach(function (r) {
+        var at = r.run.startTime;
+
+        if (at === null || at > now || at < (since || 0)) return;
+
+        var beat = out.filter(function (b) { return Math.abs(b.at - at) < 1; })[0];
+
+        if (!beat) out.push(beat = { at: at, asked: r.asked, lights: [] });
+        beat.lights.push(r.frames[1].opacity);
+      });
+
+      return out.sort(function (a, b) { return a.at - b.at; });
+    };
+  })();`;
 
 const FREE_PROFILE = {
   'g:profiles': [{ id: 'u1', name: 'Tester', color: '#1ed760', created: 1 }],
@@ -1982,8 +2015,9 @@ const FAKE_SDK = `(function () {
 
     const files = {
       0: { length: 260, beats: beats(400, 0.5, 0.1, 0) },
-      1: { length: 200.4, beats: beats(400, 0.5, 0.2, 0.125) },
-      2: { length: 200.2, beats: beats(400, 0.5, 0.31, 0.01) }
+      1: { length: 200.7, beats: beats(400, 0.5, 0.2, 0.01) },
+      2: { length: 200.1, beats: beats(400, 0.5, 0.2, 0.125) },
+      3: { length: 200.2, beats: beats(400, 0.5, 0.31, 0.01) }
     };
 
     const json = (route, status, body) =>
@@ -2008,6 +2042,16 @@ const FAKE_SDK = `(function () {
 
       if (/musicbrainz/.test(u))
         return mbDown ? json(route, 503, {}) : json(route, 200, { recordings: [{ id: 'rec1' }] });
+
+      if (/recording_ids/.test(u)) {
+        const rec = {};
+
+        Object.keys(files).forEach((n) => {
+          rec[n] = { metadata: { audio_properties: { length: files[n].length } } };
+        });
+
+        return json(route, 200, { rec1: rec });
+      }
 
       const n = /n=(\d+)/.exec(u)[1],
         f = files[n];
@@ -2050,8 +2094,9 @@ const FAKE_SDK = `(function () {
     });
 
     await until(
-      () => mbHits > 0 && grid().then((g) => g === undefined),
-      'retry state after outage'
+      () => mbHits > 3 && grid().then((g) => g === undefined),
+      'retry state after outage',
+      20000
     );
     await until(
       () => toast().then((t) => t === 'Beat not available for this song'),
@@ -2067,9 +2112,16 @@ const FAKE_SDK = `(function () {
     await page.evaluate((t) => Beat.onTrack(t), song);
     await until(() => grid().then((g) => !!g), 'grid found');
     eq(
-      JSON.stringify(await grid()),
-      JSON.stringify({ p: 500, o: 310 }),
-      'grid from the clean matching file'
+      JSON.stringify(
+        await grid().then((g) => [
+          Math.round(g.p * 100) / 100,
+          g.o,
+          g.d.length,
+          Math.max(...g.d.map(Math.abs))
+        ])
+      ),
+      JSON.stringify([500, 310, 17, 0]),
+      'grid from the closest clean file, with no drift'
     );
     eq(await toast(), '', 'quiet when the beat is known');
 
@@ -2077,21 +2129,14 @@ const FAKE_SDK = `(function () {
       () =>
         new Promise((done) => {
           const el = document.createElement('div'),
-            seen = [],
             start = performance.now();
 
           let noise = 0;
 
-          // one beat can light several edges, count it once
-          new MutationObserver(() => {
-            const now = performance.now();
-
-            if (!seen.length || now - seen[seen.length - 1] > 100) seen.push(now);
-          }).observe(el, { attributes: true, subtree: true });
-
           Playback.state.paused = false;
           Playback.state.track = { uri: 'spotify:track:abc123' };
           Playback.position = () => performance.now() - start + noise;
+          Playback.heard = Playback.position;
 
           // spotify's reported position wobbles around the real one on every sync
           const sync = setInterval(() => {
@@ -2101,7 +2146,7 @@ const FAKE_SDK = `(function () {
 
           Beat.attach(el);
 
-          // the tv stutters on a heavy repaint; a missed beat must not fire late and bunch up
+          // the tv stutters on a heavy repaint
           setTimeout(() => {
             const until = performance.now() + 400;
 
@@ -2111,6 +2156,9 @@ const FAKE_SDK = `(function () {
           setTimeout(() => {
             clearInterval(sync);
             Playback.state.paused = true;
+
+            const seen = flashes(start).map((b) => b.at);
+
             done(seen.slice(2).map((t, i) => Math.round(t - seen[i + 1])));
           }, 6000);
         })
@@ -2118,12 +2166,9 @@ const FAKE_SDK = `(function () {
 
     ok(gaps.length >= 8, 'flashes keep coming: ' + gaps.length);
     ok(
-      gaps.every((d) => d > 465),
-      'never bunches up, even after a stall: ' + gaps
+      gaps.every((d) => d > 465 && d < 535),
+      'on the beat all through, even with a stall: ' + gaps
     );
-
-    // the stall can cost one beat; the rest stay on the grid
-    ok(gaps.filter((d) => d > 535).length <= 1, 'back on the beat straight after: ' + gaps);
 
     await page.evaluate(() => Beat.onTrack({ uri: 'audius:track:1', duration: 200000 }));
     eq(await toast(), '', 'no popup on song changes');
@@ -2723,6 +2768,110 @@ const FAKE_SDK = `(function () {
     return { ctx, page, plays };
   };
 
+  const homeIcons = (page) =>
+    page.evaluate(() => {
+      const icon = (el) => (/M7 4h3\.5v16/.test(el.innerHTML) ? 'pause' : 'play');
+      const cards = [...document.querySelectorAll('#view .card .play-badge')].map(icon);
+
+      return cards.concat(icon(document.querySelector('#bar .c-play'))).join();
+    });
+
+  const clickCard = (page, i) =>
+    page.evaluate((n) => document.querySelectorAll('#view .card')[n].click(), i);
+
+  await test('a song on the home page shows pause while it plays, and pressing it pauses', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+    const shows = (what, why) => until(async () => (await homeIcons(page)) === what, why);
+
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+
+    await page.evaluate(
+      (songs) => {
+        const list = songs.slice(0, 2);
+
+        Sources.trending = () => Promise.resolve(list);
+        Sources.underground = () => Promise.resolve([]);
+        Sources.trendingPlaylists = () => Promise.resolve([]);
+        CFG.genres = [];
+        UI.go('home');
+      },
+      [audius('a1', 'One'), audius('a2', 'Two')]
+    );
+
+    await shows('play,play,play', 'nothing on yet');
+
+    await clickCard(page, 0);
+    await shows('pause,play,pause', 'the first song is on');
+
+    await page.evaluate(() => Playback.seek(20000));
+    await clickCard(page, 0);
+    await until(() => page.evaluate(() => Playback.state.paused), 'pressing it again pauses');
+    await shows('play,play,play', 'play again once paused');
+
+    await clickCard(page, 0);
+    await shows('pause,play,pause', 'carries on');
+    ok((await page.evaluate(() => Playback.position())) >= 19000, 'from the same spot');
+
+    await page.evaluate(() => Playback.next());
+    await shows('play,pause,pause', 'moves along to the next song');
+
+    await page.evaluate(() => UI.go('settings'));
+    await page.evaluate(() => UI.go('home'));
+    await shows('play,pause,pause', 'still right after coming back');
+    await ctx.close();
+  });
+
+  await test('a Spotify song on the home page shows pause too, even as another copy', async () => {
+    const { ctx, page, plays } = await spotifyPage();
+    const shows = (what, why) => until(async () => (await homeIcons(page)) === what, why);
+
+    await page.evaluate(() => {
+      const none = () => Promise.resolve([]);
+
+      Cat.recent = none;
+      Cat.playlists = none;
+      Cat.topArtists = none;
+      Cat.newFromArtists = none;
+      Cat.albums = none;
+      Cat.following = none;
+      Cat.topTracks = () => Promise.resolve(['t1', 't2'].map(song));
+      window.toggles = 0;
+
+      window.fake.togglePlay = () => {
+        toggles++;
+        return Promise.resolve();
+      };
+
+      UI.go('home');
+    });
+
+    await shows('play,play,play', 'nothing on yet');
+
+    await clickCard(page, 0);
+    await until(() => plays.length === 1, 'sent to Spotify');
+    await page.evaluate(() => tell({ id: 't1', next: ['t2'] }));
+    await shows('pause,play,pause', 'the first song is on');
+
+    await clickCard(page, 0);
+    await until(() => page.evaluate(() => toggles === 1), 'pressing it again pauses');
+    await sleep(200);
+    eq(plays.length, 1, 'it does not start over');
+
+    await page.evaluate(() => tell({ id: 't1', next: ['t2'], paused: true, position: 30000 }));
+    await shows('play,play,play', 'play again once paused');
+
+    // spotify swaps in the copy for your country, with its own id
+    await page.evaluate(() => {
+      const raw = window.raw;
+
+      window.raw = (id) => Object.assign(raw(id), { id: 'x' + id, uri: 'spotify:track:x' + id });
+      tell({ id: 't2' });
+    });
+
+    await shows('play,pause,pause', 'another copy of the second song is on');
+    await ctx.close();
+  });
+
   await test('picking a song you added skips to it, so Spotify does not play it twice', async () => {
     const { ctx, page, plays } = await spotifyPage();
 
@@ -2779,6 +2928,503 @@ const FAKE_SDK = `(function () {
     eq(plays[0].uris.join(), 'spotify:track:a1,spotify:track:c1', 'the right song');
     await ctx.close();
   });
+
+  // spotify the way it really is: added songs go first, nothing can be moved or taken out,
+  // it shows 20 songs at most, and a new list starts the song over
+  const realSpotify = async (songs) => {
+    const { ctx, page, plays } = await spotifyPage();
+    const json = (r, body) =>
+      r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+
+    await page.evaluate((songs) => {
+      const LONG = 60000;
+
+      const sim = (window.sim = {
+        list: songs,
+        at: 0,
+        extra: [],
+        on: songs[0],
+        paused: false,
+        pos: 0,
+        since: Date.now(),
+        heard: [songs[0]],
+        began: [Date.now()],
+        again: 0,
+        end: 0,
+        // a queued song takes this long to reach the player, and a skip this long
+        slow: 700,
+        skip: 400,
+        quiet: false,
+        loud: [0],
+        loudAt: Date.now(),
+        late: 0,
+        was: songs.slice(1),
+        now: () => (sim.paused ? sim.pos : sim.pos + Date.now() - sim.since),
+        next: () => sim.extra.concat(sim.list.slice(sim.at + 1)),
+
+        say: () => {
+          clearTimeout(sim.end);
+          if (!sim.paused) sim.end = setTimeout(sim.advance, LONG - sim.now());
+
+          fake.on.player_state_changed({
+            paused: sim.paused,
+            position: sim.now(),
+            timestamp: Date.now(),
+            duration: LONG,
+            shuffle: false,
+            repeat_mode: 0,
+            context: { uri: 'spotify:playlist:p' },
+            track_window: {
+              current_track: Object.assign(raw(sim.on), { duration_ms: LONG }),
+              next_tracks: sim.next().slice(0, 2).map(raw),
+              previous_tracks: []
+            }
+          });
+        },
+
+        // how long each song could be heard
+        count: () => {
+          if (!sim.quiet && !sim.paused) sim.loud[sim.loud.length - 1] += Date.now() - sim.loudAt;
+          sim.loudAt = Date.now();
+        },
+
+        really: () => {
+          sim.count();
+          return sim.heard
+            .filter((id, i) => sim.loud[i] > 250 || (!sim.quiet && i === sim.heard.length - 1))
+            .join();
+        },
+
+        queued: (id) => {
+          window.lastQueued = id;
+
+          setTimeout(() => {
+            sim.extra.push(id);
+            sim.say();
+          }, sim.slow);
+        },
+
+        // right after a song change the list can still be the old one
+        listed: () =>
+          Date.now() - sim.began[sim.began.length - 1] < sim.late ? sim.was : sim.next(),
+
+        start: (id) => {
+          sim.count();
+          sim.loud.push(0);
+          sim.was = [id].concat(sim.next());
+          sim.began.push(Date.now());
+          sim.on = id;
+          sim.pos = 0;
+          sim.since = Date.now();
+          sim.heard.push(id);
+          sim.say();
+        },
+
+        advance: () => {
+          if (sim.extra.length) return sim.start(sim.extra.shift());
+          if (sim.list[sim.at + 1]) return sim.start(sim.list[++sim.at]);
+
+          sim.paused = true;
+          sim.pos = 0;
+          sim.say();
+        },
+
+        load: (body) => {
+          const to = body.offset || {};
+
+          if (body.uris) sim.list = body.uris.map((u) => u.split(':')[2]);
+          sim.at = to.uri ? sim.list.indexOf(to.uri.split(':')[2]) : to.position || 0;
+          if (sim.list[sim.at] === sim.on) sim.again++;
+          sim.paused = false;
+          sim.start(sim.list[sim.at]);
+        }
+      });
+
+      const later = (fn) => () => {
+        setTimeout(fn, 15);
+        return Promise.resolve();
+      };
+
+      const hold = (paused) =>
+        later(() => {
+          sim.count();
+          sim.pos = sim.now();
+          sim.since = Date.now();
+          sim.paused = paused;
+          sim.say();
+        });
+
+      fake.nextTrack = () => {
+        setTimeout(sim.advance, sim.skip);
+        return Promise.resolve();
+      };
+
+      fake.setVolume = (v) => {
+        sim.count();
+        sim.quiet = v < 0.01;
+        return Promise.resolve();
+      };
+      fake.pause = hold(true);
+      fake.resume = hold(false);
+
+      fake.seek = (ms) => {
+        sim.pos = ms;
+        sim.since = Date.now();
+        return later(sim.say)();
+      };
+
+      Autoplay.on(false);
+      sim.say();
+    }, songs);
+
+    await ctx.route('https://api.spotify.com/v1/me/player/queue**', async (r) => {
+      if (r.request().method() === 'POST') {
+        const id = new URL(r.request().url()).searchParams.get('uri').split(':')[2];
+
+        await page.evaluate((x) => sim.queued(x), id);
+        return r.fulfill({ status: 204, body: '' });
+      }
+
+      const now = await page.evaluate(() => ({
+        currently_playing: raw(sim.on),
+        queue: sim.listed().slice(0, 20).map(raw)
+      }));
+
+      return json(r, now);
+    });
+
+    await ctx.route('https://api.spotify.com/v1/me/player/play**', async (r) => {
+      const body = r.request().postDataJSON();
+
+      plays.push(body);
+      await page.evaluate((b) => sim.load(b), body);
+      return r.fulfill({ status: 204, body: '' });
+    });
+
+    const order = () =>
+      page.evaluate(() => Playback.fullQueue().then((q) => q.map((t) => t.id).join()));
+
+    const rows = () =>
+      page.evaluate(() => {
+        const list = document.querySelector('.out-btn');
+
+        return list
+          ? [...list.closest('.tracks').querySelectorAll('.tmain')]
+              .map((b) => b.querySelector('.num').textContent + b.querySelector('.tt').textContent)
+              .join()
+          : '';
+      });
+
+    return { ctx, page, plays, order, rows };
+  };
+
+  await test('moving a song up the Spotify queue leaves the music alone', async () => {
+    const { ctx, page, plays, rows } = await realSpotify(['a', 'b', 'c', 'd', 'e']);
+
+    await page.evaluate(() => UI.go('queue'));
+    await until(async () => (await rows()) === '1Song b,2Song c,3Song d,4Song e', 'the queue');
+    await page.evaluate(() => Playback.seek(20000));
+
+    for (const i of [3, 2, 1])
+      await page.evaluate((n) => document.querySelectorAll('.up-btn')[n].click(), i);
+
+    eq(await rows(), '1Song e,2Song b,3Song c,4Song d', 'e is on top');
+
+    // long enough for it to be handed over
+    await until(() => page.evaluate(() => sim.extra.join() === 'e'), 'only e is handed over');
+    await sleep(300);
+
+    const at = await page.evaluate(() => ({ on: sim.on, pos: sim.now(), heard: sim.heard.join() }));
+
+    eq(plays.length, 0, 'nothing is loaded again');
+    eq(at.heard, 'a', 'the song never started over');
+    ok(at.pos > 22000, 'and kept going: ' + at.pos);
+
+    // the clicked row is the song that plays
+    await page.evaluate(() => {
+      const b = [...document.querySelectorAll('.tmain')].find((x) => /Song c/.test(x.textContent));
+
+      b.click();
+    });
+
+    await until(() => page.evaluate(() => Playback.state.track.id === 'c'), 'the picked song');
+    eq(plays.length, 0, 'still nothing loaded again');
+    await ctx.close();
+  });
+
+  await test('Next or a click right after moving a song plays the right one', async () => {
+    const { ctx, page, order } = await realSpotify(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']);
+    const playing = () => page.evaluate(() => Playback.state.track.id);
+
+    await page.evaluate(() => {
+      sim.slow = 1500;
+      sim.late = 900;
+      return Playback.fullQueue();
+    });
+
+    const top = (id) =>
+      page.evaluate(async (id) => {
+        const q = await Playback.fullQueue(),
+          i = q.findIndex((t) => t.id === id);
+
+        q.splice(1, 0, q.splice(i, 1)[0]);
+        Playback.setQueue(q);
+      }, id);
+
+    // before it was handed over, and people press again when nothing happens
+    await top('e');
+    await sleep(300);
+    await page.evaluate(() => Playback.next());
+    await sleep(500);
+    await page.evaluate(() => Playback.next());
+    await until(async () => (await playing()) === 'e', 'e plays');
+    await sleep(3500);
+    eq(await order(), 'e,b,c,d,f,g,h,i,j', 'and is in the list once');
+
+    // handed over, but not there yet
+    await top('g');
+    await until(() => page.evaluate(() => window.lastQueued === 'g'), 'g sent');
+    await page.evaluate(() => Playback.next());
+    await until(async () => (await playing()) === 'g', 'g plays');
+    await sleep(3500);
+    eq(await order(), 'g,b,c,d,f,h,i,j', 'g is in the list once');
+
+    // picked from the list
+    await top('i');
+    await page.evaluate(() => Playback.fullQueue().then((q) => Playback.jump(1, q)));
+    await until(async () => (await playing()) === 'i', 'i plays');
+    await sleep(3500);
+    eq(await order(), 'i,b,c,d,f,h,j', 'i is in the list once');
+
+    // the rest follows by itself
+    for (const id of ['b', 'c', 'd']) {
+      await page.evaluate(() => Playback.seek(59300));
+      await until(async () => (await playing()) === id, id + ' follows');
+      await sleep(3200);
+    }
+
+    eq(await page.evaluate(() => sim.really()), 'a,e,g,i,b,c,d', 'what you heard');
+    await ctx.close();
+  });
+
+  await test('switching by hand never lets you hear a wrong song', async () => {
+    const cases = [
+      ['next', [], () => Playback.next(), 'a,b'],
+      ['pick one', [], () => pick('d'), 'a,d'],
+      ['move and next', ['f'], () => Playback.next(), 'a,f'],
+      ['move two and next', ['f', 'g'], () => Playback.next(), 'a,g'],
+      ['move and pick another', ['f'], () => pick('c'), 'a,c'],
+      ['move two and pick another', ['f', 'g'], () => pick('b'), 'a,b'],
+      ['take out two and next', ['-b', '-c'], () => Playback.next(), 'a,d']
+    ];
+
+    await Promise.all(
+      cases.map(async ([name, changes, go, want]) => {
+        const { ctx, page } = await realSpotify('abcdefghijkl'.split(''));
+
+        await page.evaluate(() => {
+          sim.slow = 1200;
+
+          window.pick = (id) =>
+            Playback.fullQueue().then((q) => Playback.jump(q.findIndex((t) => t.id === id), q));
+
+          window.change = async (what) => {
+            const q = await Playback.fullQueue(),
+              t = q.splice(q.findIndex((x) => x.id === what.slice(-1)), 1)[0];
+
+            if (what[0] !== '-') q.splice(1, 0, t);
+            Playback.setQueue(q);
+          };
+
+          return Playback.fullQueue();
+        });
+
+        await sleep(500);
+
+        for (const what of changes) {
+          await page.evaluate((x) => change(x), what);
+          await sleep(what[0] === '-' ? 300 : 3500);
+        }
+
+        await page.evaluate(go);
+        await until(async () => (await page.evaluate(() => sim.on)) === want.slice(-1), name, 9000);
+        await sleep(1200);
+        eq(await page.evaluate(() => sim.really()), want, name);
+        eq(await page.evaluate(() => sim.quiet), false, name + ', and the sound is back');
+        await ctx.close();
+      })
+    );
+  });
+
+  await test('the X takes a song out of the queue, and it never plays', async () => {
+    const { ctx, page, plays, rows, order } = await realSpotify(['a', 'b', 'c', 'd', 'e']);
+
+    await page.evaluate(() => UI.go('queue'));
+    await until(async () => (await rows()) === '1Song b,2Song c,3Song d,4Song e', 'the queue');
+
+    const out = (i) => page.evaluate((n) => document.querySelectorAll('.out-btn')[n].click(), i);
+
+    await out(0);
+    eq(await rows(), '1Song c,2Song d,3Song e', 'b is gone and the numbers move up');
+
+    eq(
+      await page.evaluate(() => {
+        const on = document.querySelector('.focus');
+
+        return on.className.indexOf('out-btn') >= 0 && on.closest('.trow').querySelector('.tt').textContent;
+      }),
+      'Song c',
+      'the remote is on the next X'
+    );
+
+    ok(/· 3 songs/.test(await page.evaluate(() => document.querySelectorAll('.sub-h')[1].textContent)), 'the count');
+    await out(1);
+    eq(await order(), 'a,c,e', 'd is gone too');
+    eq(plays.length, 0, 'the music is left alone');
+
+    // let each song run out by itself
+    for (const next of ['c', 'e']) {
+      await sleep(2300);
+      await page.evaluate(() => Playback.seek(59000));
+      await until(() => page.evaluate((id) => Playback.state.track.id === id, next), next + ' is on');
+    }
+
+    await sleep(1000);
+    await page.evaluate(() => Playback.seek(59000));
+    await until(() => page.evaluate(() => sim.paused), 'it stops at the end');
+
+    eq(await page.evaluate(() => sim.really()), 'a,c,e', 'what you heard');
+    eq(plays.length, 0, 'nothing was loaded again');
+    eq(await page.evaluate(() => Playback.state.track.id), 'e', 'and stays on the last one');
+
+    await ctx.close();
+  });
+
+  await test('free songs: the X takes one out too', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+
+    await page.evaluate(
+      (list) => {
+        Playback.play(list, 0, { name: 'Album' });
+        UI.go('queue');
+      },
+      [audius('a1', 'One'), audius('a2', 'Two'), audius('a3', 'Three')]
+    );
+
+    await until(() => page.evaluate(() => document.querySelectorAll('.out-btn').length === 2), 'rows');
+    await page.evaluate(() => document.querySelectorAll('.out-btn')[0].click());
+    eq(await page.evaluate(() => Playback.queue().map((t) => t.name).join()), 'One,Three', 'Two is out');
+    await page.evaluate(() => document.querySelectorAll('.out-btn')[0].click());
+    eq(await page.evaluate(() => Playback.queue().map((t) => t.name).join()), 'One', 'Three is out');
+
+    await until(
+      () => page.evaluate(() => UI.current() === 'queue' && !document.querySelector('.out-btn')),
+      'the page shows an empty queue'
+    );
+
+    await ctx.close();
+  });
+
+  for (const run of (process.env.RUNS || '1,2,3').split(','))
+    await test('any mix of moving, taking out, adding and skipping plays in the right order ' + run, async () => {
+      const songs = 'abcdefghijklmnopqrstuvwxyz'.split('').map((x) => 's' + x);
+      const { ctx, page, plays, order } = await realSpotify(songs);
+
+      // repeatable
+      let seed = run * 7919;
+      const pick = (n) => (seed = (seed * 48271) % 2147483647) % n;
+
+      await page.evaluate(() => Playback.fullQueue());
+
+      let expect = songs.slice(1, 21),
+        fresh = 0;
+
+      const log = [];
+      const playing = () => page.evaluate(() => Playback.state.track.id);
+      const send = () =>
+        page.evaluate((ids) => Playback.setQueue([Playback.state.track].concat(ids.map(song))), expect);
+
+      const wanted = [];
+
+      await send();
+
+      for (let turn = 0; turn < 22; turn++) {
+        for (let n = pick(3); n >= 0; n--) {
+          const what = pick(3),
+            i = pick(Math.min(6, expect.length));
+
+          if (what === 0 && i > 0) {
+            const to = pick(i);
+
+            expect.splice(to, 0, expect.splice(i, 1)[0]);
+            log.push('move ' + i + '>' + to);
+            await send();
+          } else if (what === 1 && expect.length > 8) {
+            log.push('out ' + expect.splice(i, 1)[0]);
+            await send();
+          } else if (turn > 0) {
+            const id = 'n' + ++fresh;
+
+            await page.evaluate((x) => Playback.enqueue(song(x)), id);
+
+            // it lands behind the other added ones, wherever that is
+            const now = (await order()).split(',').slice(1);
+
+            ok(now.indexOf(id) >= 0, 'added ' + id);
+            eq(now.filter((x) => x !== id).slice(0, 8).join(), expect.slice(0, 8).join(), 'the rest stays');
+            expect.splice(now.indexOf(id), 0, id);
+            log.push('add ' + id);
+          }
+        }
+
+        const want = expect.shift();
+
+        wanted.push(want);
+
+        // by itself, with Next, or by picking it
+        const how = pick(3);
+
+        if (how === 0) {
+          await sleep(1900);
+          await page.evaluate(() => Playback.seek(59200));
+        } else if (how === 1) await page.evaluate(() => Playback.next());
+        else await page.evaluate((id) => Playback.jump(1, [Playback.state.track, song(id)]), want);
+
+        log.push(['ends', 'next', 'pick'][how] + ' -> ' + want);
+
+        try {
+          await until(async () => (await playing()) === want, 'on ' + want, 6000);
+        } catch (e) {
+          throw new Error('wanted ' + want + ', got ' + (await playing()) + ' after ' + log.slice(-9).join(' | '));
+        }
+
+        // more of the playlist turns up as it goes
+        await sleep(450);
+        const known = (await order()).split(',').slice(1);
+
+        // 20 songs is all it shows, so the end can be out of view
+        const same = known.length < 20 ? expect.length : Math.min(known.length, expect.length);
+
+        eq(
+          known.slice(0, same).join(),
+          expect.slice(0, same).join(),
+          'the order after ' + log.slice(-9).join(' | ')
+        );
+        expect = known;
+      }
+
+      eq(
+        (await page.evaluate(() => sim.really())).replace(/^sa,/, ''),
+        wanted.join(),
+        'what you heard'
+      );
+      eq(await page.evaluate(() => sim.again), 0, 'the song that was on never started over');
+      ok(plays.every((b) => b.context_uri), 'it stayed in the playlist');
+      console.log('     jumps in the playlist: ' + plays.length);
+      await ctx.close();
+    });
 
   await test('autoplay: Spotify carries on with similar songs after the last one', async () => {
     const { ctx, page, plays } = await spotifyPage();
@@ -3147,6 +3793,430 @@ const FAKE_SDK = `(function () {
 
     eq(shown[0], true, 'a newer one does not wait a day');
     eq(shown[1], false, 'nothing to say when up to date');
+  });
+
+  const beatPage = async (feat) => {
+    const { ctx, page } = await newPage(browser, {
+      seed: Object.assign({}, FREE_PROFILE, { 'g:feat': { abc123: feat } })
+    });
+
+    await page.waitForFunction(() => window.Beat && window.UI && UI.current());
+
+    // a song clock we can move, and the song time of every flash since then
+    await page.evaluate(() => {
+      const el = document.createElement('div');
+
+      window.base = 0;
+      window.since = 0;
+      window.seen = () => flashes(since).map((b) => b.at + base);
+      Playback.state.paused = false;
+      Playback.state.track = { uri: 'spotify:track:abc123', duration: 200000 };
+      Playback.position = () => performance.now() + base;
+      Playback.heard = Playback.position;
+
+      window.goTo = (ms) => {
+        since = performance.now();
+        base = ms - since;
+      };
+
+      window.lightsEl = el;
+    });
+
+    return { ctx, page };
+  };
+
+  await test('every beat is as strong as the others', async () => {
+    const { ctx, page } = await beatPage({
+      tempo: 230,
+      known: true,
+      grid: { p: 260, o: 0, d: [0] }
+    });
+
+    await page.evaluate(() => {
+      goTo(0);
+      Beat.attach(lightsEl);
+      Beat.enable(true);
+      Beat.onTrack(Playback.state.track);
+    });
+
+    // long enough to see every pattern
+    await until(() => page.evaluate(() => seen().length >= 42), '42 beats', 20000);
+
+    const kinds = await page.evaluate(() => [...new Set(flashes().map((b) => b.lights.join()))]);
+
+    eq(kinds.join(' / '), '0.85,0.85', 'two lights each time, equally bright');
+    await ctx.close();
+  });
+
+  await test('beat flash loses no beat when Spotify reports in right on the beat', async () => {
+    const { ctx, page } = await beatPage({ tempo: 120, known: true, grid: { p: 500, o: 0, d: [0] } });
+
+    await page.evaluate(() => {
+      goTo(0);
+      Beat.enable(true);
+      Beat.onTrack(Playback.state.track);
+      Beat.attach(lightsEl);
+      setInterval(() => Beat.enable(true), 10);
+    });
+
+    await until(() => page.evaluate(() => seen().length >= 11), 'ten beats', 15000);
+
+    const gaps = await page.evaluate(() => {
+      const all = seen();
+
+      return all.slice(1).map((t, i) => Math.round(t - all[i]));
+    });
+
+    ok(
+      gaps.every((d) => d > 450 && d < 550),
+      'one flash per beat: ' + gaps
+    );
+    await ctx.close();
+  });
+
+  await test('a song saved without a beat gets one more try, quiet parts and all', async () => {
+    const { ctx, page } = await beatPage({ tempo: 119.6, known: true, grid: false });
+    const steady = [],
+      noise = [];
+
+    // the tracker loses the beat in the last quarter
+    for (let i = 0; i < 400; i++) steady.push(0.2 + i * 0.5 + (i > 300 ? ((i * 37) % 23) / 50 : 0));
+    for (let i = 0; i < 400; i++) noise.push(0.2 + i * 0.5 + ((i * 37) % 23) / 50);
+
+    let beats = noise,
+      busy = 0,
+      lookups = 0;
+
+    const json = (route, body) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'access-control-allow-origin': '*' },
+        body: JSON.stringify(body)
+      });
+
+    await ctx.route(/musicbrainz|acousticbrainz/, (route) => {
+      const u = route.request().url();
+
+      if (busy) {
+        busy--;
+        return route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' } });
+      }
+
+      lookups++;
+      if (/musicbrainz/.test(u)) return json(route, { recordings: [{ id: 'rec1' }] });
+
+      if (/recording_ids/.test(u))
+        return json(route, { rec1: { 0: { metadata: { audio_properties: { length: 200 } } } } });
+
+      return json(route, { rhythm: { beats_position: beats } });
+    });
+
+    const play = () =>
+      page.evaluate(() => {
+        Playback.state.track.isrc = 'XX0000000001';
+        Beat.enable(true);
+        Beat.attach(lightsEl);
+        Beat.onTrack(Playback.state.track);
+      });
+
+    const status = () => page.evaluate(() => Beat.status().status);
+
+    await play();
+    await until(async () => lookups === 3 && (await status()) === 'none', 'tried again, still nothing');
+
+    await play();
+    await sleep(300);
+    eq(lookups, 3, 'and then left alone');
+
+    // saved by an older version
+    await page.evaluate(() => {
+      const all = Store.gget('feat');
+
+      delete all.abc123.search;
+      Store.gset('feat', all);
+    });
+
+    beats = steady;
+    busy = 2;
+    await play();
+    await until(async () => (await status()) === 'ready', 'found this time, busy site or not');
+
+    const grid = await page.evaluate(() => Beat.status().grid);
+
+    ok(Math.abs(grid.p - 500) < 0.3, 'the real tempo: ' + grid.p);
+    ok(Math.abs(grid.o + grid.d[4] - 200) < 15, 'on the beat: ' + grid.o + ' ' + grid.d);
+    await ctx.close();
+  });
+
+  await test('the beat follows the sound, not the position Spotify reports', async () => {
+    const { ctx, page } = await newPage(browser, {
+      seed: {
+        'g:profiles': [{ id: 'u1', name: 'Tester', color: '#1ed760', created: 1, spotify: true }],
+        'g:lastProfile': 'u1',
+        'g:tvVolume': true,
+        'p:u1:spotify': { refresh_token: 'RT', clientId: KEY, linkedAt: 1 }
+      }
+    });
+
+    await ctx.route('https://sdk.scdn.co/spotify-player.js', (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'text/javascript',
+        body:
+          `(function () {
+            var f = document.createElement('iframe');
+            f.src = 'https://sdk.scdn.co/embedded/index.html';
+            document.body.appendChild(f);
+          })();` + FAKE_SDK
+      })
+    );
+
+    // an audio clock that moves every 200 ms, like the one on the tv
+    await ctx.route('https://sdk.scdn.co/embedded/index.js', (r) =>
+      r.fulfill({
+        status: 200,
+        contentType: 'text/javascript',
+        body: `(function () {
+          var el = document.createElement('audio');
+
+          Object.defineProperty(el, 'paused', { value: false });
+          Object.defineProperty(el, 'currentTime', {
+            get: function () {
+              var now = Date.now();
+              return parent.soundAt ? (parent.soundAt + now - (now % 200)) / 1000 : 0;
+            }
+          });
+
+          parent.soundEl = el;
+          el.play().catch(function () {});
+        })();`
+      })
+    );
+
+    await page.waitForFunction(() => window.Playback && window.UI && UI.current());
+    await page.evaluate(() => Playback.initSpotify());
+
+    await until(
+      () => page.evaluate(() => !!window.fake && !!window.fake.on.player_state_changed),
+      'sdk ready'
+    );
+
+    // spotify says 30 s, the sound is somewhere else
+    const off = (ms) =>
+      page.evaluate((by) => {
+        window.soundAt = 30000 + by - Date.now();
+        fake.say({ position: 30000 });
+        window.wrong = () => Math.round(Playback.heard() - (soundAt + Date.now()));
+      }, ms);
+
+    await off(400);
+    ok(Math.abs(await page.evaluate(() => wrong())) > 150, 'a guess before the clock is read');
+    await page.evaluate(() => Playback.listen(true));
+    await until(() => page.evaluate(() => Math.abs(wrong()) < 25), 'follows the sound');
+
+    const muted = () => page.evaluate(() => soundEl.muted);
+
+    await page.evaluate(() => tunedeckQuiet(true));
+    eq(await muted(), true, 'silent while it passes other songs');
+    await page.evaluate(() => tunedeckQuiet(false));
+    eq(await muted(), false, 'and back');
+
+    await page.evaluate(() => {
+      fake.seek = () => Promise.resolve();
+      Playback.seek(60000);
+    });
+
+    await page.evaluate(() => (window.soundAt = 60000 + 90 - Date.now()));
+    await until(() => page.evaluate(() => Math.abs(wrong()) < 25), 'and after a jump');
+    await ctx.close();
+  });
+
+  await test('a busy TV still flashes on every beat, right on time', async () => {
+    const { ctx, page } = await beatPage({ tempo: 120, known: true, grid: { p: 500, o: 0, d: [0] } });
+
+    await page.evaluate(() => {
+      const screen = document.createElement('div');
+
+      screen.className = 'beat-on';
+      lightsEl.className = 'pl-beats';
+      screen.appendChild(lightsEl);
+      document.body.appendChild(screen);
+
+      goTo(0);
+      Beat.enable(true);
+      Beat.onTrack(Playback.state.track);
+      Beat.attach(lightsEl);
+
+      // the longest hang seen on the tv was 225 ms
+      window.hog = setInterval(() => {
+        const end = performance.now() + 80 + Math.random() * 170;
+
+        while (performance.now() < end);
+      }, 330);
+
+      // what is really on screen
+      window.bright = [];
+
+      (function look() {
+        const most = Math.max(
+          ...[...lightsEl.children].map((el) => +getComputedStyle(el).opacity)
+        );
+
+        bright.push([performance.now(), most]);
+        requestAnimationFrame(look);
+      })();
+    });
+
+    await sleep(8000);
+
+    const got = await page.evaluate((lead) => {
+      clearInterval(hog);
+
+      const all = flashes(since);
+
+      return {
+        beats: all.map((b) => Math.round((b.at + base + lead) / 500)),
+        off: all.map((b) => Math.round(((b.at + base + lead + 250) % 500) - 250)),
+        early: all.map((b) => Math.round(b.at - b.asked)),
+        seen: all.map((b) => bright.some((x) => x[0] >= b.at && x[0] < b.at + 320 && x[1] > 0.02))
+      };
+    }, LEAD);
+
+    ok(got.beats.length >= 14, 'beats: ' + got.beats.length);
+    ok(
+      got.beats.every((b, i) => !i || b === got.beats[i - 1] + 1),
+      'none missing: ' + got.beats
+    );
+    ok(
+      got.off.every((d) => Math.abs(d) <= 3),
+      'on time: ' + got.off
+    );
+    ok(got.seen.slice(0, -1).filter((x) => !x).length <= 1, 'they light up: ' + got.seen);
+    await ctx.close();
+  });
+
+  await test('beat flash carries on after jumping back in the song', async () => {
+    const { ctx, page } = await beatPage({ tempo: 120, known: true, grid: { p: 500, o: 0, d: [] } });
+
+    await page.evaluate(() => {
+      goTo(100000);
+      Beat.enable(true);
+      Beat.onTrack(Playback.state.track);
+      Beat.attach(lightsEl);
+    });
+
+    await until(() => page.evaluate(() => seen().length >= 3), 'flashing');
+
+    await page.evaluate(() => {
+      goTo(20000);
+    });
+
+    await sleep(2600);
+
+    const count = await page.evaluate(() => seen().filter((t) => t < 30000).length);
+
+    ok(count >= 3, 'flashes after the jump: ' + count);
+    await ctx.close();
+  });
+
+  await test('beat flash catches up at once when Spotify corrects the position', async () => {
+    const { ctx, page } = await beatPage({ tempo: 120, known: true, grid: { p: 500, o: 0, d: [] } });
+
+    await page.evaluate(() => {
+      goTo(50000);
+      Beat.enable(true);
+      Beat.onTrack(Playback.state.track);
+      Beat.attach(lightsEl);
+    });
+
+    await until(() => page.evaluate(() => seen().length >= 3), 'flashing');
+
+    // it buffered for a moment, so the song is behind where we thought
+    await page.evaluate(() => {
+      base -= 180;
+      since = performance.now();
+    });
+
+    await sleep(2300);
+
+    // how far each flash is from where the last ones settle
+    const off = await page.evaluate(
+      (lead) => seen().map((t) => Math.round((t + lead) % 500)),
+      LEAD
+    );
+    const late = off.slice(1).filter((d) => Math.min(d, 500 - d) > 60);
+
+    eq(late.length, 0, 'on the beat again after one: ' + off.join());
+    await ctx.close();
+  });
+
+  await test('beat flash follows a band that drifts, and refreshes a song saved before', async () => {
+    const { ctx, page } = await beatPage({ tempo: 120, known: true, grid: { p: 500, o: 250 } });
+    const beats = [];
+
+    // up to 60 ms ahead and behind through the song
+    for (let i = 0; i < 400; i++) beats.push(0.2 + i * 0.5 + 0.06 * Math.sin((i / 400) * 2 * Math.PI));
+
+    const json = (route, body) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'access-control-allow-origin': '*' },
+        body: JSON.stringify(body)
+      });
+
+    let release;
+    const held = new Promise((r) => (release = r));
+
+    await ctx.route(/musicbrainz|acousticbrainz/, async (route) => {
+      const u = route.request().url();
+
+      await held;
+      if (/musicbrainz/.test(u)) return json(route, { recordings: [{ id: 'rec1' }] });
+
+      if (/recording_ids/.test(u))
+        return json(route, { rec1: { 0: { metadata: { audio_properties: { length: 200 } } } } });
+
+      return json(route, { rhythm: { beats_position: beats } });
+    });
+
+    await page.evaluate(() => {
+      Playback.state.track.isrc = 'XX0000000001';
+      goTo(48000);
+      Beat.enable(true);
+      Beat.onTrack(Playback.state.track);
+      Beat.attach(lightsEl);
+    });
+
+    await until(() => page.evaluate(() => seen().length >= 2), 'the saved beat is used meanwhile');
+    release();
+    await until(() => page.evaluate(() => !!Beat.status().grid.d), 'refreshed');
+
+    for (const at of [48000, 148000]) {
+      await page.evaluate((ms) => {
+        goTo(ms);
+      }, at);
+
+      await sleep(2600);
+
+      const off = await page.evaluate(
+        ([beats, lead]) =>
+          seen()
+            .slice(1)
+            .map((t) => Math.round(Math.min(...beats.map((b) => Math.abs(b * 1000 - lead - t))))),
+        [beats, LEAD]
+      );
+
+      ok(off.length >= 3 && off.every((d) => d < 35), 'on the real beats at ' + at + ': ' + off);
+    }
+
+    ok(
+      await page.evaluate(() => JSON.parse(localStorage.getItem('g:feat')).abc123.grid.d.length > 10),
+      'saved for next time'
+    );
+
+    await ctx.close();
   });
 
   await browser.close();
