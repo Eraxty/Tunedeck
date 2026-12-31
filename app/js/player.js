@@ -338,14 +338,14 @@ var Playback = (function () {
           clearTimeout(timer);
           sp.device = d.device_id;
           sp.status = 'ready';
-          Log.add('sdk ready', d.device_id);
+          Log.add('sdk ready');
           emit('engine', sp);
           resolve(d.device_id);
           tvStart();
         });
 
         p.addListener('not_ready', function (d) {
-          Log.add('sdk not_ready', d.device_id);
+          Log.add('sdk not_ready');
           sp.status = 'loading';
           emit('engine', sp);
         });
@@ -1868,7 +1868,7 @@ var Playback = (function () {
     // a run of skips shouldn't take the whole queue away
     if (skips++ > 4) return;
 
-    Log.add('skip', t.explicit ? 'explicit' : 'short', t.name);
+    Log.add('skip', t.explicit ? 'explicit' : 'short');
     doNext();
   });
 
@@ -1938,7 +1938,7 @@ var Playback = (function () {
     emit('track', o.track);
     emit('state', state);
     emit('queue');
-    Log.add('restored', o.engine, o.track.name, Math.round((o.pos || 0) / 1000) + ' s');
+    Log.add('restored', o.engine, Math.round((o.pos || 0) / 1000) + ' s');
 
     if (replay && o.engine === 'spotify') startPending(0);
 

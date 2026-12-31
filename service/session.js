@@ -293,7 +293,8 @@ function Session(opts) {
   this.servers = [];
   this.closed = false;
   this.party = null;
-  this.oldParties = {};
+  this.report = null;
+  this.ended = {};
 }
 
 Session.prototype.info = function () {
@@ -383,7 +384,7 @@ Session.prototype.startParty = function () {
 Session.prototype.endParty = function () {
   if (!this.party) return;
 
-  this.oldParties[this.party.code] = true;
+  this.ended[this.party.code] = 'The party is over. Scan the new code on the TV.';
   this.party.end();
   this.party = null;
 };
@@ -416,8 +417,33 @@ Session.prototype.guest = function (req, res, p) {
   });
 };
 
+// the report has its own code too, so it shows the report and nothing else
+Session.prototype.startReport = function (data) {
+  this.endReport();
+  this.report = { code: randomCode(8), data: data };
+
+  return 'http://' + this.ip + ':' + PHONE_PORT + '/' + this.report.code + '/';
+};
+
+Session.prototype.endReport = function () {
+  if (!this.report) return;
+
+  this.ended[this.report.code] = 'This report was closed on the TV. Open Report a bug again.';
+  this.report = null;
+};
+
+Session.prototype.reportPage = function (req, res, p) {
+  if (p === '' && req.method === 'GET')
+    return send(res, 200, readCached(this.opts.reportHtml), 'text/html; charset=utf-8');
+
+  if (p === 'api/report' && req.method === 'GET') return send(res, 200, this.report.data);
+
+  send(res, 404, { error: 'not found' });
+};
+
 Session.prototype.stop = function () {
   this.endParty();
+  this.endReport();
   this.closed = true;
 
   this.servers.forEach(function (s) {
@@ -457,8 +483,13 @@ Session.prototype.phone = function (req, res) {
   var first = u.pathname.split('/')[1];
 
   // phones left open after a party keep asking, that is not someone guessing codes
-  if (this.oldParties.hasOwnProperty(first))
-    return send(res, 410, 'The party is over. Scan the new code on the TV.', 'text/plain; charset=utf-8');
+  if (this.ended.hasOwnProperty(first))
+    return send(res, 410, this.ended[first], 'text/plain; charset=utf-8');
+
+  if (this.report && first === this.report.code) {
+    if (u.pathname === '/' + first) return redirect(res, '/' + first + '/');
+    return this.reportPage(req, res, u.pathname.slice(first.length + 2));
+  }
 
   if (this.party && first === this.party.code) {
     if (u.pathname === '/' + first) return redirect(res, '/' + first + '/');

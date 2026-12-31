@@ -1,0 +1,207 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Report a TuneDeck bug</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0 auto;
+        font-family:
+          system-ui,
+          -apple-system,
+          sans-serif;
+        background: #121212;
+        color: #fff;
+        padding: 20px 18px 56px;
+        max-width: 560px;
+        line-height: 1.5;
+      }
+      h1 {
+        font-size: 28px;
+        margin: 4px 0;
+      }
+      h2 {
+        font-size: 19px;
+        margin: 28px 0 8px;
+      }
+      p {
+        color: #b3b3b3;
+      }
+      textarea {
+        width: 100%;
+        box-sizing: border-box;
+        min-height: 130px;
+        background: #000;
+        color: #fff;
+        border: 1px solid #444;
+        border-radius: 10px;
+        padding: 12px;
+        font: inherit;
+      }
+      pre {
+        background: #000;
+        border-radius: 10px;
+        padding: 12px;
+        max-height: 320px;
+        overflow: auto;
+        font-size: 12px;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .btn {
+        display: block;
+        width: 100%;
+        box-sizing: border-box;
+        text-align: center;
+        background: #1db954;
+        color: #000;
+        font: inherit;
+        font-weight: 700;
+        border: 0;
+        border-radius: 999px;
+        padding: 14px;
+        text-decoration: none;
+        margin-top: 12px;
+      }
+      .btn.alt {
+        background: #2a2a2a;
+        color: #fff;
+      }
+      .btn.off {
+        opacity: 0.4;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Report a bug</h1>
+    <p>Write what went wrong. The TV info and logs below are added for you.</p>
+
+    <textarea
+      id="text"
+      maxlength="1500"
+      placeholder="What happened, and what were you doing just before?"
+    ></textarea>
+
+    <a class="btn off" id="send" target="_blank" rel="noopener">Open on GitHub</a>
+    <button class="btn alt" id="copy">Copy the full report</button>
+    <p id="note"></p>
+
+    <h2>What gets sent</h2>
+    <p>
+      Reports on GitHub are public. Song names, profile names and addresses are left out, but have a
+      look before you send it.
+    </p>
+    <pre id="preview">Loading…</pre>
+
+    <script>
+      const ISSUES = 'https://github.com/Eraxty/Tunedeck/issues/new';
+
+      // github refuses longer addresses
+      const MAX_URL = 6000;
+
+      const text = document.getElementById('text');
+      const send = document.getElementById('send');
+      const note = document.getElementById('note');
+      const preview = document.getElementById('preview');
+
+      let report = null;
+      let tooLong = false;
+
+      function body(logs, cut) {
+        const info = report.info.map((pair) => '- ' + pair[0] + ': ' + pair[1]).join('\n');
+        const lines = logs.map((line) => line.replace(/`/g, "'"));
+
+        if (cut) lines.unshift('(some older lines left out)');
+
+        return (
+          '**What happened**\n' +
+          (text.value.trim() || '...') +
+          '\n\n**TV**\n' +
+          info +
+          '\n\n**Logs**\n```\n' +
+          (lines.join('\n') || 'nothing logged') +
+          '\n```\n'
+        );
+      }
+
+      function address(content) {
+        const title = text.value.trim().split('\n')[0].slice(0, 80);
+
+        return ISSUES + '?' + new URLSearchParams({ title: title, body: content });
+      }
+
+      // errors go last, they matter most
+      function dropOne(logs) {
+        const plain = logs.findIndex((line) => !/fail|error|reject/i.test(line));
+
+        logs.splice(Math.max(plain, 0), 1);
+      }
+
+      function paint() {
+        const logs = report.logs.slice();
+        let content = body(logs, false);
+
+        while (logs.length && address(content).length > MAX_URL) {
+          dropOne(logs);
+          content = body(logs, true);
+        }
+
+        tooLong = address(content).length > MAX_URL;
+        send.href = tooLong ? ISSUES : address(content);
+        send.classList.toggle('off', !text.value.trim());
+        preview.textContent = tooLong ? body(report.logs, false) : content;
+
+        note.textContent = tooLong
+          ? 'This is too long to fill in for you. It gets copied when you open GitHub, just paste it there.'
+          : '';
+      }
+
+      function copy() {
+        const area = document.createElement('textarea');
+
+        area.value = body(report.logs, false);
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+      }
+
+      text.oninput = () => {
+        if (report) paint();
+      };
+
+      send.onclick = () => {
+        if (tooLong) copy();
+      };
+
+      document.getElementById('copy').onclick = (e) => {
+        if (!report) return;
+
+        copy();
+        e.target.textContent = 'Copied';
+
+        setTimeout(() => {
+          e.target.textContent = 'Copy the full report';
+        }, 1500);
+      };
+
+      fetch('api/report')
+        .then((r) => {
+          if (!r.ok) throw new Error();
+          return r.json();
+        })
+        .then((data) => {
+          report = data;
+          paint();
+        })
+        .catch(() => {
+          preview.textContent = 'Couldn’t get the report from the TV. Scan the code again.';
+        });
+    </script>
+  </body>
+</html>

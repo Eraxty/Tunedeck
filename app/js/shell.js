@@ -893,6 +893,10 @@ var UI = (function () {
   }
 
   var NOTES = {
+    '0.7.4': [
+      'The TV screensaver could still start while music was playing. Fixed.',
+      'Report a bug from Settings: scan the code and send it from your phone.'
+    ],
     '0.7.3': [
       'Beat flash was skipping beats and stopped after you rewind. Both fixed.',
       'Some songs that had no beat will get one next time you play them.',

@@ -395,7 +395,7 @@ const FAKE_SDK = `(function () {
 })();`;
 
 (async () => {
-  const bridge = spawn(process.execPath, [path.join(__dirname, 'bridge.js')], {
+  const bridge = spawn(process.execPath, ['--max-http-header-size=200000', path.join(__dirname, 'bridge.js')], {
     env: Object.assign({}, process.env, {
       NODE_PATH: path.join(__dirname, 'stub')
     }),
@@ -1220,6 +1220,23 @@ const FAKE_SDK = `(function () {
         var method = uri.split('/').pop();
 
         if (method === 'registerScreenSaverRequest') {
+          // the tv keeps a name until it restarts, even after the page is gone
+          var name = JSON.parse(params).clientName;
+          var taken = JSON.parse(sessionStorage.getItem('saverNames') || '[]');
+
+          if (taken.indexOf(name) >= 0) {
+            setTimeout(function () {
+              self.onservicecallback(
+                '{"returnValue":false,"errorCode":"-3","errorText":"The client is already registered"}'
+              );
+            });
+
+            return;
+          }
+
+          sessionStorage.setItem('saverNames', JSON.stringify(taken.concat(name)));
+          window.saverName = name;
+
           window.saverRequest = function (timestamp) {
             self.onservicecallback(
               JSON.stringify({ returnValue: true, subscribed: true, timestamp: timestamp })
@@ -1255,7 +1272,7 @@ const FAKE_SDK = `(function () {
     await page.evaluate(() => saverRequest(2));
     await until(async () => (await last()).timestamp === 2, 'answered while playing');
     eq((await last()).ack, false, 'playing: screensaver held off');
-    eq((await last()).clientName, 'com.ice.tunedeck', 'answers with its own name');
+    eq((await last()).clientName, await page.evaluate(() => saverName), 'answers with the name it registered');
 
     await page.evaluate(() => Playback.toggle());
     await until(() => page.evaluate(() => Playback.state.paused), 'music paused');
@@ -1263,6 +1280,17 @@ const FAKE_SDK = `(function () {
     await page.evaluate(() => saverRequest(3));
     await until(async () => (await last()).timestamp === 3, 'answered when paused');
     eq((await last()).ack, true, 'paused: screensaver allowed again');
+
+    await page.reload();
+    await page.waitForFunction(() => window.Playback && UI.current() === 'home');
+    await until(() => page.evaluate(() => !!window.saverRequest), 'registered again after a reload');
+
+    await page.evaluate((list) => Playback.play(list, 0, { name: 'Album' }), [audius('a1', 'One')]);
+    await until(() => page.evaluate(() => !Playback.state.paused), 'music playing after a reload');
+
+    await page.evaluate(() => saverRequest(4));
+    await until(async () => (await last()) && (await last()).timestamp === 4, 'answered after a reload');
+    eq((await last()).ack, false, 'still held off after a reload');
     await ctx.close();
   });
 
@@ -4216,6 +4244,93 @@ const FAKE_SDK = `(function () {
       'saved for next time'
     );
 
+    await ctx.close();
+  });
+
+  await test('report a bug: the phone gets the TV info and logs, without names, and fills in GitHub', async () => {
+    const { ctx, page } = await newPage(browser, { seed: FREE_PROFILE });
+
+    await ctx.addInitScript(() => {
+      var call = PalmServiceBridge.prototype.call;
+
+      PalmServiceBridge.prototype.call = function (uri) {
+        if (!/systemproperty\/getSystemInfo/.test(uri)) return call.apply(this, arguments);
+
+        var self = this;
+
+        setTimeout(function () {
+          self.onservicecallback(
+            '{"returnValue":true,"modelName":"OLED55TEST","sdkVersion":"4.1.0","firmwareVersion":"05.40.97"}'
+          );
+        });
+      };
+    });
+
+    await page.reload();
+    await page.waitForFunction(() => window.Report && UI.current() === 'home');
+
+    await page.evaluate(() => {
+      Log.add('ERROR oldest failure');
+      for (var i = 0; i < 70; i++) Log.add('filler ' + i, new Array(30).join('ab c '));
+
+      Log.add(
+        'leak me@example.com 192.168.1.20 /users/somebody/playlists 0a1b2c3d4e5f60718293a4b5c6d7e8f9',
+        'chrome 53.0.2785.34 requestMediaKeySystemAccess'
+      );
+
+      UI.go('settings');
+    });
+
+    const row = () =>
+      page.evaluate(() => {
+        var first = document.querySelector('#view .set-row');
+
+        return !!first && /Report a bug/.test(first.textContent);
+      });
+
+    await until(row, 'the first row in Settings');
+    if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/settings.png' });
+    await page.evaluate(() => document.querySelector('#view .set-row').click());
+    await until(() => page.evaluate(() => !!document.querySelector('.dialog .qr svg')), 'the code');
+
+    const shown = await page.evaluate(() => document.querySelector('.dialog').textContent);
+
+    eq(/OLED55TEST/.test(shown) && /4\.1\.0/.test(shown), true, 'the TV shows its model');
+    if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/report-tv.png' });
+
+    const url = await page.evaluate(() => document.querySelector('.dialog .qr-url').textContent);
+    const phone = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const p = await phone.newPage();
+
+    await p.goto(url);
+    await until(() => p.evaluate(() => /OLED55TEST/.test(preview.textContent)), 'report on the phone');
+    eq(await p.evaluate(() => send.classList.contains('off')), true, 'nothing written yet');
+
+    await p.fill('#text', 'Music stops & won\'t start\nafter the ad');
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + '/report-phone.png' });
+
+    const link = new URL(await p.evaluate(() => send.href));
+    const body = link.searchParams.get('body');
+
+    eq(link.origin + link.pathname, 'https://github.com/Eraxty/Tunedeck/issues/new', 'github');
+    eq(link.href.length <= 6000, true, 'short enough for github');
+    eq(link.searchParams.get('title'), "Music stops & won't start", 'title is the first line');
+    eq(body, await p.evaluate(() => preview.textContent), 'sends what it shows');
+
+    ['OLED55TEST', '4.1.0', '05.40.97', 'after the ad', 'oldest failure', 'older lines left out'].forEach(
+      (s) => eq(body.indexOf(s) >= 0, true, 'has ' + s)
+    );
+
+    eq(/leak \(email\) \(address\) \/users\/\(id\)\/playlists \(id\)/.test(body), true, 'cleaned');
+    eq(/53\.0\.2785\.34 requestMediaKeySystemAccess/.test(body), true, 'keeps what is useful');
+
+    await p.fill('#text', 'संगीत '.repeat(250));
+    eq(await p.evaluate(() => send.href), link.origin + link.pathname, 'too long opens an empty issue');
+    eq(await p.evaluate(() => /too long/.test(note.textContent)), true, 'and says to paste');
+
+    await page.evaluate(() => document.querySelector('.dialog .pill').click());
+    await until(async () => (await p.request.get(url)).status() === 410, 'closing it takes the report away');
+    await phone.close();
     await ctx.close();
   });
 

@@ -2,7 +2,7 @@ Helper.removeOldHelper();
 Library.load();
 
 Profiles.start(function () {
-  Log.add('profile', Profiles.current().name, SpotifyApi.linked() ? 'spotify' : 'audius');
+  Log.add('profile', SpotifyApi.linked() ? 'spotify' : 'audius');
   Ext.boot();
   UI.init();
   UI.resume();

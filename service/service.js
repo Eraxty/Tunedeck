@@ -102,6 +102,7 @@ function ensureSession(cb) {
   var s = new Session({
     phoneHtml: path.join(__dirname, 'phone.html'),
     partyHtml: path.join(__dirname, 'party.html'),
+    reportHtml: path.join(__dirname, 'report.html'),
     onEvent: function (ev) {
       if (ev.event === 'closed') return endSession(ev.reason);
       broadcast(ev);
@@ -191,6 +192,17 @@ service.register('partyReply', function (m) {
   var p = m.payload || {};
 
   if (session && session.party) session.party.answer(String(p.id), p.status || 200, p.data || {});
+  reply(m, {});
+});
+
+service.register('report', function (m) {
+  if (!session) return refuse(m, 'No phone session is open');
+
+  var report = (m.payload || {}).report;
+
+  if (report) return reply(m, { url: session.startReport(report) });
+
+  session.endReport();
   reply(m, {});
 });
 

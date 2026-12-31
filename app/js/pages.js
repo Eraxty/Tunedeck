@@ -727,6 +727,18 @@ var Account = (function () {
   UI.register('settings', function (root) {
     root.appendChild(h('h1', 'page-title', 'Settings'));
 
+    var top = h('div', 'set-sec');
+
+    root.appendChild(top);
+
+    row(
+      top,
+      'phone',
+      'Report a bug',
+      'Scan a code and send it from your phone, with your TV info and logs',
+      Report.open
+    );
+
     var prof = Profiles.current();
 
     section(root, 'Spotify', function (s) {

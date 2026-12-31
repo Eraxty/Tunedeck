@@ -1186,6 +1186,45 @@ test('oversize and broken guest requests are refused', function () {
   });
 });
 
+test('the report code opens the report and nothing else, until it is closed', function () {
+  var data = { info: [['TV model', 'OLED']], logs: ['one', 'two'] };
+
+  return session().then(function (s) {
+    return call('report', { report: data }).then(function (r) {
+      var c = /:8899(\/[a-z2-9]{8})\/$/.exec(r.url)[1];
+
+      ok(c !== '/' + code(s), 'not the sign-in code');
+
+      return Promise.all([
+        req('GET', c + '/'),
+        req('GET', c + '/api/report'),
+        req('GET', c + '/api/info'),
+        req('POST', c + '/api/clientid', '{}'),
+        req('GET', c + '/login'),
+        req('GET', c)
+      ])
+        .then(function (rs) {
+          eq(rs[0].status, 200, 'page');
+          ok(/Report a bug/.test(rs[0].body), 'report html');
+          eq(rs[1].body, JSON.stringify(data), 'the report');
+
+          rs.slice(2, 5).forEach(function (x, i) {
+            eq(x.status, 404, 'closed to the report code ' + i);
+          });
+
+          eq(rs[5].headers.location, c + '/', 'bare code redirects');
+          return call('report', {});
+        })
+        .then(function () {
+          return req('GET', c + '/api/report');
+        })
+        .then(function (x) {
+          eq(x.status, 410, 'gone after closing');
+        });
+    });
+  });
+});
+
 test('log lines go to /tmp/tunedeck-app.log', function () {
   var mark = 'test-line-' + Date.now();
 
