@@ -1,7 +1,10 @@
 // keeps the tv's screensaver away while music plays
 var Awake = (function () {
   var POWER = 'luna://com.webos.service.tvpower/power/';
-  var CLIENT = 'com.ice.tunedeck';
+
+  // the tv never frees a name until it restarts, so every launch needs a new one
+  var CLIENT = 'com.ice.tunedeck.' + Date.now().toString(36);
+
   var bridge = null;
   var replies = [];
   var held = 0;
